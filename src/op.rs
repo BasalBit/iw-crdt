@@ -1,0 +1,419 @@
+//! Operations as the op log keeps them and the wire carries them.
+
+use std::sync::{Arc, OnceLock};
+
+use crate::id::{Id, IdRange, PeerId, Stamp};
+use crate::value::{Expand, Reach, Value};
+
+/// Key and value pairs sorted by key, keys distinct: the explicit marks of an
+/// insertion (no `Null` among them), the fields of a new embed.
+pub(crate) type Pairs = Arc<[(Arc<str>, Value)]>;
+
+/// A version vector inside an operation: the other peers only, sorted by peer.
+/// In a mark operation the writer's version; in an insertion the marks its
+/// writer had: for each peer one past its last mark operation integrated
+/// (which is all that ever asks for an insertion's past).
+pub(crate) type Vv = Arc<[(PeerId, u64)]>;
+
+/// No pairs (one allocation for all of them).
+pub(crate) fn no_pairs() -> Pairs {
+    static NONE: OnceLock<Pairs> = OnceLock::new();
+    NONE.get_or_init(|| Vec::new().into()).clone()
+}
+
+/// What the elements of an insertion copy, run by run (sorted by `at`, disjoint, inside
+/// the insertion): elements `at .. at + len` of the insertion are copies of the elements
+/// `of.counter .. of.counter + len` of peer `of.peer` (DESIGN.md, "Copies").
+pub(crate) type Copies = Arc<[CopyRun]>;
+
+/// One run of copies of an insertion.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct CopyRun {
+    /// The first copy, as an offset in the insertion.
+    pub at: u64,
+    /// How many.
+    pub len: u64,
+    /// The first source.
+    pub of: Id,
+}
+
+/// No copies (one allocation for all of them).
+pub(crate) fn no_copies() -> Copies {
+    static NONE: OnceLock<Copies> = OnceLock::new();
+    NONE.get_or_init(|| Vec::new().into()).clone()
+}
+
+/// The runs of `copies` over elements `from .. to` of their insertion, with offsets from
+/// `from` (a part of the insertion, as it is cut or compared).
+pub(crate) fn copies_within(copies: &[CopyRun], from: u64, to: u64) -> Vec<CopyRun> {
+    copies
+        .iter()
+        .filter_map(|r| {
+            let (a, b) = (r.at.max(from), (r.at + r.len).min(to));
+            (a < b).then(|| CopyRun {
+                at: a - from,
+                len: b - a,
+                of: Id::new(r.of.peer, r.of.counter + (a - r.at)),
+            })
+        })
+        .collect()
+}
+
+/// A version that holds nothing (the same).
+pub(crate) fn no_vv() -> Vv {
+    static NONE: OnceLock<Vv> = OnceLock::new();
+    NONE.get_or_init(|| Vec::new().into()).clone()
+}
+
+/// The empty string (the same).
+pub(crate) fn no_str() -> Arc<str> {
+    no_str_ref().clone()
+}
+
+pub(crate) fn no_str_ref() -> &'static Arc<str> {
+    static NONE: OnceLock<Arc<str>> = OnceLock::new();
+    NONE.get_or_init(|| Arc::from(""))
+}
+
+/// Looks up `peer` in a sorted `Vv`.
+pub(crate) fn vv_get(vv: &[(PeerId, u64)], peer: PeerId) -> u64 {
+    match vv.binary_search_by_key(&peer, |(p, _)| *p) {
+        Ok(i) => vv[i].1,
+        Err(_) => 0,
+    }
+}
+
+/// One undo target: this op's peer's counters `counter .. counter + len` get
+/// the undo count `count` (odd: off, even: on).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct UndoTarget {
+    pub counter: u64,
+    pub len: u64,
+    pub count: u64,
+}
+
+/// What is written to a register.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Write {
+    /// A value its writer chose.
+    Choice(Value),
+    /// What an undo puts back: the value another write (`of`; none: what the
+    /// register was before any) gave it. `None`: no value, as never written.
+    Back {
+        value: Option<Value>,
+        of: Option<Id>,
+    },
+}
+
+impl Write {
+    pub fn value(&self) -> Option<&Value> {
+        match self {
+            Write::Choice(v) => Some(v),
+            Write::Back { value, .. } => value.as_ref(),
+        }
+    }
+
+    pub fn is_back(&self) -> bool {
+        matches!(self, Write::Back { .. })
+    }
+}
+
+/// What an operation does.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Body {
+    /// Characters, one element each, inserted between `left` and the element
+    /// after it (`right`, which is what the order needs); `rv` is the visible
+    /// element after the insertion point at the writer (what marks are decided
+    /// by), `seen` the mark operations the writer had, `marks` the characters'
+    /// own marks, `copies` which elements they are copies of (a move).
+    Text {
+        left: Option<Id>,
+        right: Option<Id>,
+        rv: Option<Id>,
+        seen: Vv,
+        marks: Pairs,
+        copies: Copies,
+        text: String,
+    },
+    /// One embedded object with its first fields.
+    Embed {
+        left: Option<Id>,
+        right: Option<Id>,
+        rv: Option<Id>,
+        seen: Vv,
+        marks: Pairs,
+        copies: Copies,
+        fields: Pairs,
+    },
+    /// Elements made invisible (ranges sorted and disjoint).
+    Delete { targets: Vec<IdRange> },
+    /// A mark set (or cleared with `Null`) over the elements of a range its
+    /// writer had, those deleted between the first and the last it saw
+    /// included (`direct`, sorted and disjoint).
+    Mark {
+        key: Arc<str>,
+        value: Value,
+        rule: Expand,
+        reach: Reach,
+        stops: Arc<str>,
+        vv: Vv,
+        direct: Vec<IdRange>,
+    },
+    /// A field of an embedded object written.
+    Field {
+        target: Id,
+        key: Arc<str>,
+        write: Write,
+    },
+    /// An entry of a named map written.
+    MapSet {
+        map: Arc<str>,
+        key: Arc<str>,
+        write: Write,
+    },
+    /// Undo counts of this peer's own earlier operations.
+    Undo { targets: Vec<UndoTarget> },
+}
+
+/// An operation: its first id, its Lamport time (each element of a text takes
+/// one), how many counters it takes, and what it does.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Op {
+    pub id: Id,
+    pub lamport: u64,
+    pub len: u64,
+    pub body: Body,
+}
+
+impl Op {
+    pub fn end(&self) -> u64 {
+        self.id.counter + self.len
+    }
+
+    pub fn stamp(&self) -> Stamp {
+        Stamp {
+            lamport: self.lamport,
+            peer: self.id.peer,
+            counter: self.id.counter,
+        }
+    }
+
+    /// What it is (the tag of FORMAT.md; an insertion with copies is written with 10
+    /// or 11, and is a text or an embed all the same).
+    pub fn tag(&self) -> u8 {
+        match &self.body {
+            Body::Text { .. } => 1,
+            Body::Embed { .. } => 2,
+            Body::Delete { .. } => 3,
+            Body::Mark { .. } => 4,
+            Body::Field { write, .. } => {
+                if write.is_back() {
+                    8
+                } else {
+                    5
+                }
+            }
+            Body::MapSet { write, .. } => {
+                if write.is_back() {
+                    9
+                } else {
+                    6
+                }
+            }
+            Body::Undo { .. } => 7,
+        }
+    }
+
+    /// About the bytes it holds in memory: the same wherever it came from (an
+    /// update, a snapshot), so what may wait on one replica may wait on one
+    /// loaded from its snapshot.
+    pub fn weight(&self) -> usize {
+        let value = |v: &Value| match v {
+            Value::Str(s) => s.len(),
+            Value::Bytes(b) => b.len(),
+            _ => 0,
+        };
+        let pairs = |p: &Pairs| -> usize { p.iter().map(|(_, v)| 48 + value(v)).sum() };
+        // The operation, and its place among those that wait.
+        let held = match &self.body {
+            Body::Text {
+                seen,
+                marks,
+                copies,
+                text,
+                ..
+            } => seen.len() * 16 + pairs(marks) + copies.len() * 32 + text.len(),
+            Body::Embed {
+                seen,
+                marks,
+                copies,
+                fields,
+                ..
+            } => seen.len() * 16 + pairs(marks) + copies.len() * 32 + pairs(fields),
+            Body::Delete { targets } => targets.len() * 24,
+            Body::Mark {
+                value: v,
+                vv,
+                direct,
+                ..
+            } => value(v) + vv.len() * 16 + direct.len() * 24,
+            Body::Field { write, .. } | Body::MapSet { write, .. } => {
+                write.value().map_or(0, value)
+            }
+            Body::Undo { targets } => targets.len() * 24,
+        };
+        std::mem::size_of::<Op>() + 160 + held
+    }
+
+    /// The same operation without its first `skip` elements (a text an
+    /// importer has in part, or an export from a version that has part of it).
+    /// `skip` must be below `len`; only a text has more than one element.
+    pub fn sliced(&self, skip: u64) -> Op {
+        if skip == 0 {
+            return self.clone();
+        }
+        match &self.body {
+            Body::Text {
+                right,
+                rv,
+                seen,
+                marks,
+                copies,
+                text,
+                ..
+            } => {
+                let at = text
+                    .char_indices()
+                    .nth(skip as usize)
+                    .map_or(text.len(), |(i, _)| i);
+                let copies: Copies = if copies.is_empty() {
+                    copies.clone()
+                } else {
+                    copies_within(copies, skip, self.len).into()
+                };
+                Op {
+                    id: Id::new(self.id.peer, self.id.counter + skip),
+                    lamport: self.lamport + skip,
+                    len: self.len - skip,
+                    body: Body::Text {
+                        left: Some(Id::new(self.id.peer, self.id.counter + skip - 1)),
+                        right: *right,
+                        rv: *rv,
+                        seen: seen.clone(),
+                        marks: marks.clone(),
+                        copies: if copies.is_empty() {
+                            no_copies()
+                        } else {
+                            copies
+                        },
+                        text: text[at..].to_string(),
+                    },
+                }
+            }
+            _ => self.clone(),
+        }
+    }
+
+    /// The ids this operation names (beyond its own peer's previous counter):
+    /// each must be integrated before it is. A mark's whole version too, and what
+    /// an insertion copies.
+    pub fn for_each_dependency(&self, mut f: impl FnMut(Id) -> bool) -> bool {
+        match &self.body {
+            Body::Text {
+                left,
+                right,
+                rv,
+                copies,
+                ..
+            }
+            | Body::Embed {
+                left,
+                right,
+                rv,
+                copies,
+                ..
+            } => {
+                for id in [left, right, rv].into_iter().flatten() {
+                    if !f(*id) {
+                        return false;
+                    }
+                }
+                for r in copies.iter() {
+                    if !f(Id::new(r.of.peer, r.of.counter + r.len - 1)) {
+                        return false;
+                    }
+                }
+            }
+            Body::Delete { targets } => {
+                for r in targets {
+                    if !f(Id::new(r.start.peer, r.end() - 1)) {
+                        return false;
+                    }
+                }
+            }
+            Body::Mark { vv, direct, .. } => {
+                for r in direct {
+                    if !f(Id::new(r.start.peer, r.end() - 1)) {
+                        return false;
+                    }
+                }
+                for (p, c) in vv.iter() {
+                    if *c > 0 && !f(Id::new(*p, c - 1)) {
+                        return false;
+                    }
+                }
+            }
+            Body::Field { target, .. } => {
+                if !f(*target) {
+                    return false;
+                }
+            }
+            Body::MapSet { .. } | Body::Undo { .. } => {}
+        }
+        true
+    }
+}
+
+/// The parts of `ranges` a writer with version `vv` had (its own peer `own`,
+/// next counter `at`, included): a mark operation that names more names it
+/// without effect.
+pub(crate) fn known_ranges(
+    ranges: Vec<IdRange>,
+    vv: &[(PeerId, u64)],
+    own: PeerId,
+    at: u64,
+) -> Vec<IdRange> {
+    ranges
+        .into_iter()
+        .filter_map(|mut r| {
+            let have = if r.start.peer == own {
+                at
+            } else {
+                vv_get(vv, r.start.peer)
+            };
+            if r.start.counter >= have {
+                return None;
+            }
+            r.len = r.len.min(have - r.start.counter);
+            Some(r)
+        })
+        .collect()
+}
+
+/// Sorts ranges and merges those that touch or overlap (per peer).
+pub(crate) fn normalize_ranges(mut v: Vec<IdRange>) -> Vec<IdRange> {
+    v.sort_by_key(|r| (r.start.peer, r.start.counter));
+    let mut out: Vec<IdRange> = Vec::with_capacity(v.len());
+    for r in v.into_iter().filter(|r| r.len > 0) {
+        if let Some(last) = out.last_mut()
+            && last.start.peer == r.start.peer
+            && last.end() >= r.start.counter
+        {
+            let end = last.end().max(r.end());
+            last.len = end - last.start.counter;
+            continue;
+        }
+        out.push(r);
+    }
+    out
+}

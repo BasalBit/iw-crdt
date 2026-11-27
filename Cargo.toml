@@ -1,0 +1,23 @@
+[package]
+name = "iw-crdt"
+description = "A collaborative rich-text CRDT: one sequence of characters and embedded objects, marks with an expand rule per key (Peritext), last-writer-wins fields and maps, undo of one's own changes, sync by version vectors and binary updates, snapshots and sticky cursors."
+# 0.1.0 is not released yet (CHANGELOG.md).
+version = "0.1.0"
+edition = "2024"
+# Let chains (`if let .. && let ..`), which the code uses, are stable from 1.88 (edition 2024
+# from 1.85). The tests pass on 1.88.0 (CI runs them there).
+rust-version = "1.88"
+license = "MIT"
+readme = "README.md"
+keywords = ["crdt", "collaboration", "rich-text", "peritext", "local-first"]
+categories = ["data-structures", "text-editors"]
+# The CI of the repository is not part of the crate.
+exclude = [".github/"]
+repository = "https://github.com/BasalBit/iw-crdt"
+homepage = "https://github.com/BasalBit/iw-crdt"
+# Not released yet: nothing is published until the first release is decided.
+publish = false
+
+# No dependency. How it works is DESIGN.md beside this file; the wire format is FORMAT.md.
+
+[dependencies]

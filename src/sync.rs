@@ -1,0 +1,652 @@
+//! Sync: updates imported (checked, then integrated, or refused whole),
+//! exported by version, and snapshots.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::sync::Arc;
+
+use crate::changes::Origin;
+use crate::codec::{Decoded, decode};
+use crate::doc::{Doc, DocOptions};
+use crate::error::{Error, LimitKind, Limits};
+use crate::id::{DocId, Id, PeerId, VersionVector};
+use crate::op::{Body, Op, copies_within};
+use crate::pending::{Key, missing_of};
+
+/// A job that makes bytes: what must be done under the caller's lock is done
+/// when the job is made, the rest when it runs, on any thread.
+pub type BytesJob = Box<dyn FnOnce() -> Vec<u8> + Send + 'static>;
+
+/// What an import does with operations whose causes have not arrived.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum ImportPolicy {
+    /// They are kept (within the limits) and integrated when their causes
+    /// arrive.
+    #[default]
+    KeepPending,
+    /// The whole update is refused, and nothing changes, when any of its
+    /// operations would wait: what a server does with what a client sends (a
+    /// client sends what the server lacks, causes included).
+    RejectIfPending,
+}
+
+/// What an import did.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct Imported {
+    /// Operations integrated (of this update and of earlier ones that waited).
+    pub integrated: usize,
+    /// Operations of the update this replica had already.
+    pub duplicates: usize,
+    /// Operations of the update that wait.
+    pub pending: usize,
+}
+
+/// The operations that wait for their causes.
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct PendingInfo {
+    /// How many.
+    pub ops: usize,
+    /// About the bytes they hold in memory.
+    pub bytes: usize,
+    /// The ids they wait for (the first each lacks).
+    pub waiting_for: Vec<Id>,
+}
+
+/// What an update holds, without importing it: what a server looks at before
+/// it takes one.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct UpdateInfo {
+    /// The document it is of.
+    pub doc: DocId,
+    /// Whether it is a snapshot.
+    pub snapshot: bool,
+    /// How many operations.
+    pub operations: usize,
+    /// The peers whose operations it holds, each with the first counter and the
+    /// one after the last: a server takes only those of the peers it bound to
+    /// the writer who sent it.
+    pub peers: Vec<(PeerId, u64, u64)>,
+    /// The largest Lamport time of its operations (compare with
+    /// [`Doc::lamport`]; `Limits::max_lamport_ahead` is the same as a limit).
+    pub max_lamport: u64,
+}
+
+/// Reads what an update or a snapshot holds (checked as an import checks it).
+pub fn update_info(bytes: &[u8], limits: &Limits) -> Result<UpdateInfo, Error> {
+    if bytes.len() > limits.max_input_bytes {
+        return Err(Error::Limit(LimitKind::InputBytes));
+    }
+    let dec = decode(bytes, limits)?;
+    let mut peers: BTreeMap<PeerId, (u64, u64)> = BTreeMap::new();
+    let mut max_lamport = 0;
+    for op in &dec.ops {
+        let e = peers.entry(op.id.peer).or_insert((op.id.counter, op.end()));
+        e.0 = e.0.min(op.id.counter);
+        e.1 = e.1.max(op.end());
+        max_lamport = max_lamport.max(op.lamport + op.len - 1);
+    }
+    Ok(UpdateInfo {
+        doc: dec.doc,
+        snapshot: dec.snapshot,
+        operations: dec.ops.len(),
+        peers: peers.into_iter().map(|(p, (a, b))| (p, a, b)).collect(),
+        max_lamport,
+    })
+}
+
+impl Doc {
+    /// What this replica has integrated.
+    pub fn version(&self) -> VersionVector {
+        let mut v = VersionVector::new();
+        for (i, p) in self.peers.iter().enumerate() {
+            v.set(*p, self.vv[i]);
+        }
+        v
+    }
+
+    /// Every integrated operation a replica at `since` lacks (causes first).
+    pub fn export_since(&self, since: &VersionVector) -> Vec<u8> {
+        self.log
+            .missing(|i| since.get(self.peers[i as usize]))
+            .encode(false, self.id, |p| since.get(p), std::iter::empty())
+    }
+
+    /// [`export_since`](Doc::export_since) as a job: only `Arc`s of the log's
+    /// chunks are taken here; the bytes are made when the job runs.
+    pub fn export_job(&self, since: &VersionVector) -> BytesJob {
+        let view = self.log.missing(|i| since.get(self.peers[i as usize]));
+        let since = since.clone();
+        let id = self.id;
+        Box::new(move || view.encode(false, id, |p| since.get(p), std::iter::empty()))
+    }
+
+    /// The whole state: the op log and the operations that wait, with a
+    /// checksum. [`Doc::from_snapshot`] loads it; [`Doc::import`] reads it like
+    /// any update.
+    pub fn snapshot(&self) -> Vec<u8> {
+        self.log.view_from(0).encode(
+            true,
+            self.id,
+            |_| 0,
+            self.pending.ops.values().map(|w| &*w.op),
+        )
+    }
+
+    /// [`snapshot`](Doc::snapshot) as a job (see [`BytesJob`]).
+    pub fn snapshot_job(&self) -> BytesJob {
+        let view = self.log.view_from(0);
+        let pending = self.pending.ops.clone();
+        let id = self.id;
+        Box::new(move || view.encode(true, id, |_| 0, pending.values().map(|w| &*w.op)))
+    }
+
+    /// Loads a snapshot (its checksum is checked: `Error::Damaged` when it does
+    /// not match) or an update that holds the whole state. No undo history.
+    ///
+    /// `peer` should be a new one ([`PeerId::random`](crate::PeerId::random)) each
+    /// time a document is opened. One the document has operations of goes on from
+    /// that peer's next counter, which is right only when the snapshot holds
+    /// everything this peer ever sent: a process that stopped between sending and
+    /// storing, and goes on from what it had stored, makes other operations with
+    /// ids it has used, and the document forks (see [`PeerId`]).
+    pub fn from_snapshot(peer: PeerId, options: DocOptions, bytes: &[u8]) -> Result<Doc, Error> {
+        let dec = decode(bytes, &options.limits)?;
+        if dec.snapshot && !dec.checksum_ok {
+            return Err(Error::Damaged);
+        }
+        let mut d = Doc::new(peer, dec.doc, options);
+        let record = d.recording;
+        d.recording = false;
+        let r = d.import_ops(dec.ops, ImportPolicy::KeepPending, false);
+        d.recording = record;
+        d.current = None;
+        d.changes.clear();
+        r?;
+        Ok(d)
+    }
+
+    /// Imports an update or a snapshot of this document, in any order, again,
+    /// or partly known. Refused whole on any error (nothing changes).
+    pub fn import(&mut self, bytes: &[u8]) -> Result<Imported, Error> {
+        self.import_with(bytes, ImportPolicy::KeepPending)
+    }
+
+    /// [`import`](Doc::import) with a policy.
+    pub fn import_with(&mut self, bytes: &[u8], policy: ImportPolicy) -> Result<Imported, Error> {
+        let dec = self.decode_update(bytes)?;
+        self.begin_changes(Origin::Remote);
+        let r = self.import_ops(dec.ops, policy, !dec.snapshot);
+        self.end_changes();
+        r
+    }
+
+    /// Reads an update of this document, within the limits.
+    fn decode_update(&self, bytes: &[u8]) -> Result<Decoded, Error> {
+        if bytes.len() > self.opts.limits.max_input_bytes {
+            return Err(Error::Limit(LimitKind::InputBytes));
+        }
+        let dec = decode(bytes, &self.opts.limits)?;
+        if dec.doc != self.id {
+            return Err(Error::WrongDocument {
+                expected: self.id,
+                found: dec.doc,
+            });
+        }
+        let ahead = self.opts.limits.max_lamport_ahead;
+        if ahead != u64::MAX {
+            let all: u64 = dec.ops.iter().map(|op| op.len).sum();
+            let most = self.max_lamport.saturating_add(all).saturating_add(ahead);
+            if dec.ops.iter().any(|op| op.lamport + op.len - 1 > most) {
+                return Err(Error::Limit(LimitKind::Lamport));
+            }
+        }
+        Ok(dec)
+    }
+
+    /// The largest Lamport time of the operations this replica holds.
+    pub fn lamport(&self) -> u64 {
+        self.max_lamport
+    }
+
+    /// Imports several updates at once: all decoded first (any error refuses
+    /// the whole batch, nothing changes), then integrated together.
+    pub fn import_batch(&mut self, updates: &[&[u8]]) -> Result<Imported, Error> {
+        let mut ops = Vec::new();
+        let mut updates_only = true;
+        for u in updates {
+            let dec = self.decode_update(u)?;
+            updates_only &= !dec.snapshot;
+            ops.extend(dec.ops);
+        }
+        self.begin_changes(Origin::Remote);
+        let r = self.import_ops(ops, ImportPolicy::KeepPending, updates_only);
+        self.end_changes();
+        r
+    }
+
+    /// What waits.
+    pub fn pending(&self) -> PendingInfo {
+        let mut waiting_for: Vec<Id> = Vec::new();
+        for w in self.pending.ops.values() {
+            if let Some(id) = self.first_missing_of(&w.op) {
+                waiting_for.push(id);
+            }
+        }
+        waiting_for.sort();
+        waiting_for.dedup();
+        PendingInfo {
+            ops: self.pending.len(),
+            bytes: self.pending.bytes,
+            waiting_for,
+        }
+    }
+
+    /// Refuses an operation that is not the one of its id this replica has
+    /// integrated: two writers with one peer id, or one that went on from a state
+    /// older than what it had sent. (What only waits is not asked: anybody can make
+    /// up what waits, and it must not stand in the way of the operation itself.)
+    /// Takes time by what it compares.
+    fn check_known(&self, op: &Op) -> Result<(), Error> {
+        let conflict = || Err(Error::Conflict(op.id));
+        let (peer, counter) = (op.id.peer, op.id.counter);
+        let Some(p) = self.known_peer(peer) else {
+            return Ok(());
+        };
+        let end = op.end().min(self.vv[p as usize]);
+        if counter >= end {
+            return Ok(());
+        }
+        let Body::Text {
+            left,
+            right,
+            rv,
+            seen,
+            marks,
+            copies,
+            text,
+        } = &op.body
+        else {
+            return match self.log.find(p, counter).map(|r| self.log.get(r)) {
+                Some(old) if old == op => Ok(()),
+                _ => conflict(),
+            };
+        };
+        // From counter `c` on.
+        let (mut c, mut rest) = (counter, text.as_str());
+        for r in self.log.range(p, counter, end) {
+            let old = self.log.get(r);
+            let Body::Text {
+                left: l0,
+                right: r0,
+                rv: rv0,
+                seen: s0,
+                marks: m0,
+                copies: c0,
+                text: t0,
+            } = &old.body
+            else {
+                return conflict();
+            };
+            let before = Some(Id::new(peer, c.saturating_sub(1)));
+            let was = if c == old.id.counter { *l0 } else { before };
+            let is = if c == counter { *left } else { before };
+            // What both say the elements both have copy.
+            let both = old.end().min(op.end());
+            let same = was == is
+                && (r0, rv0) == (right, rv)
+                && (Arc::ptr_eq(s0, seen) || s0 == seen)
+                && m0 == marks
+                && copies_within(c0, c - old.id.counter, both - old.id.counter)
+                    == copies_within(copies, c - counter, both - counter);
+            let tail = &t0[self.byte_in(p, old, t0, c - old.id.counter)..];
+            // (One of the two ends with what both hold.)
+            if op.end() >= old.end() {
+                let Some(r) = rest.strip_prefix(tail).filter(|_| same) else {
+                    return conflict();
+                };
+                rest = r;
+            } else if !same || !tail.starts_with(rest) {
+                return conflict();
+            }
+            c = old.end();
+        }
+        Ok(())
+    }
+
+    /// Where the `k`-th character of a text of peer `p` starts in it.
+    fn byte_in(&self, p: u32, op: &Op, text: &str, k: u64) -> usize {
+        if text.len() as u64 == op.len {
+            return k as usize;
+        }
+        let c = op.id.counter + k;
+        match self.locate(p, c) {
+            Some(at) => {
+                let piece = *self.piece(at);
+                let within = self.split_sizes(&piece, (c - piece.counter) as u32).0;
+                (piece.byte_start + within) as usize
+            }
+            // (Without effect: it has no pieces.)
+            None => text
+                .char_indices()
+                .nth(k as usize)
+                .map_or(text.len(), |x| x.0),
+        }
+    }
+
+    /// `waiting_too`: the operations of the input that wait are compared with the others
+    /// as well (an update, or updates; not a snapshot, whose waiting operations came from
+    /// several inputs and were never compared).
+    fn import_ops(
+        &mut self,
+        ops: Vec<Op>,
+        policy: ImportPolicy,
+        waiting_too: bool,
+    ) -> Result<Imported, Error> {
+        let mut out = Imported::default();
+        for op in &ops {
+            self.check_known(op)?;
+        }
+        // What is known already is dropped.
+        let mut new: Vec<Op> = Vec::with_capacity(ops.len());
+        for op in ops {
+            if op.end() <= self.vv_of(op.id.peer) {
+                out.duplicates += 1;
+            } else {
+                new.push(op);
+            }
+        }
+        if new.is_empty() {
+            return Ok(out);
+        }
+        // The common case: everything is ready, in order.
+        if self.all_ready_in_order(&new) {
+            check_input(new.iter())?;
+            for op in new {
+                let p = op.id.peer;
+                self.integrate_ready(op);
+                out.integrated += 1 + self.wake(p);
+            }
+            self.settle();
+            return Ok(out);
+        }
+        let (waiting, missing) = self.plan(&new, policy)?;
+        // The operations of one update are compared with each other whether they wait or
+        // not: an update that holds two that differ is refused whole, whatever came before
+        // it (what waits is still not compared with what was integrated before: anybody
+        // can make up what waits, and it must not stand in the way of the operation
+        // itself; one that differs from it when it wakes is dropped, `wake`).
+        check_input(
+            new.iter()
+                .filter(|op| waiting_too || !waiting.contains(&(op.id.peer, op.id.counter))),
+        )?;
+        out.pending = waiting.len();
+        if policy == ImportPolicy::RejectIfPending
+            && let Some(missing) = missing
+        {
+            return Err(Error::WouldWait { missing });
+        }
+        out.integrated = self.run(new);
+        self.settle();
+        Ok(out)
+    }
+
+    /// Whether every operation of `new` can be integrated as it comes.
+    fn all_ready_in_order(&self, new: &[Op]) -> bool {
+        let mut vv: HashMap<PeerId, u64> = HashMap::new();
+        let get = |vv: &HashMap<PeerId, u64>, p: PeerId| {
+            vv.get(&p).copied().unwrap_or_else(|| self.vv_of(p))
+        };
+        for op in new {
+            if missing_of(op, |p| get(&vv, p)).is_some() {
+                return false;
+            }
+            let have = get(&vv, op.id.peer);
+            vv.insert(op.id.peer, have.max(op.end()));
+        }
+        true
+    }
+
+    /// What an import of `new` would do, without doing it: the operations of it
+    /// that would wait, with the first id one of them lacks. `Err` when more would
+    /// wait than may. Looks at `new` and at what of the waiting operations it would
+    /// make ready, and at nothing else.
+    fn plan(&self, new: &[Op], policy: ImportPolicy) -> Result<(BTreeSet<Key>, Option<Id>), Error> {
+        let mut vv: HashMap<PeerId, u64> = HashMap::new();
+        let get = |vv: &HashMap<PeerId, u64>, p: PeerId| {
+            vv.get(&p).copied().unwrap_or_else(|| self.vv_of(p))
+        };
+        // The operations of the update by their first ids (the longer of two).
+        let mut cand: BTreeMap<Key, &Op> = BTreeMap::new();
+        for op in new {
+            let e = cand.entry((op.id.peer, op.id.counter)).or_insert(op);
+            if e.len < op.len {
+                *e = op;
+            }
+        }
+        let mut work: VecDeque<Key> = new.iter().map(|op| (op.id.peer, op.id.counter)).collect();
+        // What waits for what within the plan, and which of the waiting operations
+        // are done with.
+        let mut waits: BTreeMap<Key, Vec<Key>> = BTreeMap::new();
+        let mut done: BTreeSet<Key> = BTreeSet::new();
+        while let Some(k) = work.pop_front() {
+            let op: &Op = match cand.get(&k) {
+                Some(op) => op,
+                None => match self.pending.ops.get(&k) {
+                    Some(w) if !done.contains(&k) => &w.op,
+                    _ => continue,
+                },
+            };
+            match missing_of(op, |p| get(&vv, p)) {
+                Some(id) => waits.entry((id.peer, id.counter)).or_default().push(k),
+                None => {
+                    let p = op.id.peer;
+                    let from = get(&vv, p);
+                    let to = from.max(op.end());
+                    cand.remove(&k);
+                    if self.pending.ops.contains_key(&k) {
+                        done.insert(k);
+                    }
+                    vv.insert(p, to);
+                    let keys: Vec<Key> = waits.range((p, 0)..(p, to)).map(|(k, _)| *k).collect();
+                    for wk in keys {
+                        work.extend(waits.remove(&wk).unwrap_or_default());
+                    }
+                    work.extend(self.pending.waiting_for(p, from, to));
+                }
+            }
+        }
+        // Those that waited already are no more than they were.
+        let more = cand
+            .iter()
+            .filter(|(k, _)| !self.pending.ops.contains_key(k))
+            .count();
+        let bytes: usize = cand.values().map(|op| op.weight()).sum();
+        if policy == ImportPolicy::KeepPending && !cand.is_empty() {
+            let limits = &self.opts.limits;
+            if self.pending.len() - done.len() + more > limits.max_pending_ops {
+                return Err(Error::Limit(LimitKind::PendingOps));
+            }
+            let freed: usize = done.iter().map(|k| self.pending.weight(k)).sum();
+            let again: usize = cand
+                .keys()
+                .filter(|k| !done.contains(k))
+                .map(|k| self.pending.weight(k))
+                .sum();
+            let after = self.pending.bytes.saturating_sub(freed + again) + bytes;
+            if after > limits.max_pending_bytes {
+                return Err(Error::Limit(LimitKind::PendingBytes));
+            }
+        }
+        let missing = cand.values().find_map(|op| missing_of(op, |p| get(&vv, p)));
+        Ok((cand.into_keys().collect(), missing))
+    }
+
+    fn integrate_ready(&mut self, op: Op) {
+        let have = self.vv_of(op.id.peer);
+        if op.end() <= have {
+            return;
+        }
+        let op = if op.id.counter < have {
+            op.sliced(have - op.id.counter)
+        } else {
+            op
+        };
+        self.integrate(op, false);
+    }
+
+    /// Integrates what waited for an id of `peer` and is ready now, and what that
+    /// makes ready. Returns how many.
+    fn wake(&mut self, peer: PeerId) -> usize {
+        if self.pending.len() == 0 {
+            return 0;
+        }
+        let mut n = 0;
+        let mut peers: VecDeque<PeerId> = VecDeque::from([peer]);
+        while let Some(p) = peers.pop_front() {
+            self.pending.forget_known(p, self.vv_of(p));
+            for k in self.pending.wake(p, self.vv_of(p)) {
+                let Some(w) = self.pending.ops.get(&k) else {
+                    continue;
+                };
+                let op = w.op.clone();
+                match self.first_missing_of(&op) {
+                    Some(id) => self.pending.wait(k, id),
+                    None => {
+                        drop(op);
+                        if let Some(op) = self.pending.remove(&k) {
+                            // One that differs from the operation of its id this replica
+                            // integrated meanwhile is dropped whole: taking its other
+                            // part would make a text of two writers.
+                            if self.check_known(&op).is_err() {
+                                continue;
+                            }
+                            peers.push_back(op.id.peer);
+                            self.integrate_ready(op);
+                            n += 1;
+                        }
+                    }
+                }
+            }
+        }
+        n
+    }
+
+    /// What waited for elements this replica has just made (an operation of
+    /// another replica that names what this one had not made yet, when this
+    /// replica goes on from a state older than what it had sent, or somebody made
+    /// it up): integrated as an import is.
+    pub(crate) fn wake_own(&mut self) {
+        if self.pending.len() == 0 {
+            return;
+        }
+        self.begin_changes(Origin::Remote);
+        if self.wake(self.peer) > 0 {
+            self.settle();
+        }
+        self.end_changes();
+    }
+
+    /// Integrates what is ready of `new` and of what waited, to a fixpoint,
+    /// and keeps the rest waiting. Returns how many were integrated.
+    fn run(&mut self, new: Vec<Op>) -> usize {
+        let mut integrated = 0;
+        for op in new {
+            match self.first_missing_of(&op) {
+                Some(id) => self.pending.add(op, id),
+                None => {
+                    let p = op.id.peer;
+                    self.integrate_ready(op);
+                    integrated += 1 + self.wake(p);
+                }
+            }
+        }
+        integrated
+    }
+}
+
+/// Refuses an input (an update, or the updates of one batch) that integrates two operations
+/// of one peer which differ where their counters meet: two writers with one peer id, or one
+/// that went on from an older state, met in one input (`ops`: those of the input that are
+/// integrated by it). What both say of an element they share must be the same, by the rule
+/// an integrated one is compared with (`check_known`): a text may be cut, and its parts may
+/// come in any order and more than once. Sorted by peer and counter, each operation is
+/// compared with the one before it that reaches furthest, which is walked once: the time is
+/// the sort's and the input's length.
+fn check_input<'a>(ops: impl Iterator<Item = &'a Op>) -> Result<(), Error> {
+    let mut ops: Vec<&Op> = ops.collect();
+    if ops.len() < 2 {
+        return Ok(());
+    }
+    ops.sort_by_key(|op| (op.id.peer, op.id.counter, std::cmp::Reverse(op.len)));
+    // The operation that reaches furthest, and how far into its text the last one compared
+    // with it began (elements, bytes).
+    let mut reach: Option<(&Op, u64, usize)> = None;
+    for op in ops {
+        if let Some((y, k, b)) = &mut reach
+            && y.id.peer == op.id.peer
+            && y.end() > op.id.counter
+        {
+            if !agree(y, op, k, b) {
+                return Err(Error::Conflict(op.id));
+            }
+            if op.end() <= y.end() {
+                continue;
+            }
+        }
+        reach = Some((op, 0, 0));
+    }
+    Ok(())
+}
+
+/// Whether `x`, which begins inside `y` (of the same peer, at or after where the last
+/// one compared with `y` began: element `k` of its text, at byte `b`), says what `y` says
+/// of the elements both take.
+fn agree(y: &Op, x: &Op, k: &mut u64, b: &mut usize) -> bool {
+    let (
+        Body::Text {
+            left: l0,
+            right: r0,
+            rv: rv0,
+            seen: s0,
+            marks: m0,
+            copies: c0,
+            text: t0,
+        },
+        Body::Text {
+            left,
+            right,
+            rv,
+            seen,
+            marks,
+            copies,
+            text,
+        },
+    ) = (&y.body, &x.body)
+    else {
+        return y == x;
+    };
+    let skip = x.id.counter - y.id.counter;
+    let was = if skip == 0 {
+        *l0
+    } else {
+        Some(Id::new(y.id.peer, x.id.counter - 1))
+    };
+    let both = (y.end().min(x.end()) - x.id.counter) as usize;
+    if was != *left
+        || (r0, rv0) != (right, rv)
+        || !(Arc::ptr_eq(s0, seen) || s0 == seen)
+        || m0 != marks
+        || copies_within(c0, skip, skip + both as u64) != copies_within(copies, 0, both as u64)
+    {
+        return false;
+    }
+    // Where x begins in y's text, from where the last one began.
+    let mut chars = t0[*b..].char_indices();
+    while *k < skip {
+        let Some((_, c)) = chars.next() else {
+            return false;
+        };
+        *b += c.len_utf8();
+        *k += 1;
+    }
+    t0[*b..].chars().take(both).eq(text.chars().take(both))
+}

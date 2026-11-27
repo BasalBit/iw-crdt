@@ -1,0 +1,106 @@
+# CI of iw-crdt. Toolchains come from rustup, which GitHub's runners have; the only action
+# used is actions/checkout, pinned to a version.
+name: CI
+
+on:
+  push:
+  pull_request:
+  # The long tests, once a week (Monday 04:17 UTC), on fresh seeds.
+  schedule:
+    - cron: "17 4 * * 1"
+  # The long tests by hand, on fresh seeds or on the seed a failure printed.
+  workflow_dispatch:
+    inputs:
+      seed:
+        description: "CRDT_SEED for the long tests (empty: fresh seeds from the date)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  test:
+    name: test (${{ matrix.toolchain }}, ${{ matrix.os }})
+    if: github.event_name == 'push' || github.event_name == 'pull_request'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        # stable, and the oldest Rust the crate supports (rust-version in Cargo.toml).
+        toolchain: [stable, "1.88.0"]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4.2.2
+      - name: Install Rust ${{ matrix.toolchain }}
+        run: |
+          rustup toolchain install ${{ matrix.toolchain }} --profile minimal --no-self-update
+          rustup override set ${{ matrix.toolchain }}
+          rustc --version
+      - name: Test
+        run: cargo test --all-targets
+      - name: Doc tests
+        run: cargo test --doc
+
+  lint:
+    name: clippy, doc, fmt (${{ matrix.os }})
+    if: github.event_name == 'push' || github.event_name == 'pull_request'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4.2.2
+      - name: Install Rust stable with clippy and rustfmt
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy,rustfmt --no-self-update
+          rustup override set stable
+          rustc --version
+      - name: rustfmt
+        run: cargo fmt --check
+      - name: clippy
+        run: cargo clippy --all-targets -- -D warnings
+      - name: doc
+        run: cargo doc --no-deps
+        env:
+          RUSTDOCFLAGS: -D warnings
+
+  long:
+    name: long tests in release (${{ matrix.os }})
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4.2.2
+      - name: Install Rust stable
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup override set stable
+          rustc --version
+      - name: Choose the seeds
+        shell: bash
+        env:
+          SEED_INPUT: ${{ github.event.inputs.seed }}
+        run: |
+          seed="$SEED_INPUT"
+          # Fresh every day: the year and the day of the year, then six digits.
+          if [ -z "$seed" ]; then seed="$(date -u +%Y%j)000001"; fi
+          case "$seed" in
+            *[!0-9]*) echo "CRDT_SEED must be a number, not $seed"; exit 1 ;;
+          esac
+          echo "CRDT_SEED=$seed" >> "$GITHUB_ENV"
+          echo "The long tests start at seed $seed"
+      # One thread: some of them measure memory and time.
+      - name: The ignored tests (long runs and measurements)
+        run: cargo test --release --all-targets -- --ignored --nocapture --test-threads=1
