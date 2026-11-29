@@ -1112,9 +1112,12 @@ impl Doc {
         }
         let mut order = heads.clone();
         order.sort_by(|a, b| self.cmp_sections(Some(*a), Some(*b)));
-        // Every section's pieces, the first section's staying first.
+        // Every section's pieces, the first section's staying first. In the order shown: a
+        // section is cut while the next one is still there, so its cut ends at the next head
+        // (cut from the last, each would walk over every leaf emptied after it: the square of
+        // the sections).
         let mut by_head: HashMap<HeadRef, Vec<Piece>> = HashMap::new();
-        for h in heads.iter().rev() {
+        for h in heads.iter() {
             let (p, _, _) = self.cut_section(*h);
             by_head.insert(*h, p);
         }

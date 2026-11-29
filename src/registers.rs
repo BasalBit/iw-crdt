@@ -154,14 +154,14 @@ impl Doc {
         }
     }
 
-    /// Which of the heads of move `heads` the place register `k` is (`None`: none; `k` is no
-    /// place register).
-    fn head_index(&self, heads: &[Id], k: Option<&RegKey>) -> Option<usize> {
+    /// Which of the heads of move `heads` (`order`: their order by id) the place register `k`
+    /// is (`None`: none; `k` is no place register).
+    fn head_index(&self, heads: &[Id], order: &[usize], k: Option<&RegKey>) -> Option<usize> {
         let Some(RegKey::Place { peer, counter }) = k else {
             return None;
         };
         let h = Id::new(self.peers[*peer as usize], *counter);
-        heads.iter().position(|x| *x == h)
+        crate::op::head_place(heads, order, h)
     }
 
     /// The write at log index `rec` of register `k` (a move writes several registers; `k`
@@ -171,8 +171,8 @@ impl Doc {
             Body::Field { write, .. }
             | Body::MapSet { write, .. }
             | Body::KeyBack { write, .. } => Some(write),
-            Body::Move { heads, .. } => {
-                self.head_index(heads, k)?;
+            Body::Move { heads, order, .. } => {
+                self.head_index(heads, order, k)?;
                 Some(&crate::op::MOVE_CHOICE)
             }
             _ => None,
@@ -184,8 +184,8 @@ impl Doc {
     fn write_id(&self, rec: u32, k: Option<&RegKey>) -> Id {
         let op = self.log.get(rec);
         match &op.body {
-            Body::Move { heads, .. } => {
-                let i = self.head_index(heads, k).unwrap_or(0) as u64;
+            Body::Move { heads, order, .. } => {
+                let i = self.head_index(heads, order, k).unwrap_or(0) as u64;
                 Id::new(op.id.peer, op.id.counter + i)
             }
             _ => op.id,

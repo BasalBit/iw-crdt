@@ -79,6 +79,47 @@ unsafe impl GlobalAlloc for Counting {
 #[global_allocator]
 static ALLOC: Counting = Counting;
 
+// ----- time, judged by how it grows --------------------------------------------------------------
+
+/// What `run(size)` measures (seconds, or a ratio of two), for each of `sizes`, each measure the
+/// least of `reps` runs, taken in turns (one run of every size, then again), so that a shared
+/// machine, which adds time to a run and never takes it away, and a machine whose speed drifts
+/// weigh on every size alike.
+fn fastest_of<const N: usize>(
+    reps: usize,
+    sizes: &[u64],
+    mut run: impl FnMut(u64) -> [f64; N],
+) -> Vec<[f64; N]> {
+    let mut best = vec![[f64::MAX; N]; sizes.len()];
+    for _ in 0..reps {
+        for (b, &n) in best.iter_mut().zip(sizes) {
+            for (x, y) in b.iter_mut().zip(run(n)) {
+                *x = x.min(y);
+            }
+        }
+    }
+    best
+}
+
+/// How time grows with size: the slope of the least-squares line through the points (log size,
+/// log seconds), so 1 is a cost in proportion and 2 the square, judged over every size at once
+/// and not over one pair.
+fn growth(points: &[(f64, f64)]) -> f64 {
+    let n = points.len() as f64;
+    let mx = points.iter().map(|p| p.0.ln()).sum::<f64>() / n;
+    let my = points.iter().map(|p| p.1.max(1e-9).ln()).sum::<f64>() / n;
+    let sxy: f64 = points
+        .iter()
+        .map(|p| (p.0.ln() - mx) * (p.1.max(1e-9).ln() - my))
+        .sum();
+    let sxx: f64 = points.iter().map(|p| (p.0.ln() - mx).powi(2)).sum();
+    sxy / sxx
+}
+
+/// From this growth on, a cost is taken for the square of its size: a cost in proportion is about
+/// 1, the square 2.
+const SQUARE: f64 = 1.5;
+
 // ----- documents ---------------------------------------------------------------------------------
 
 fn options() -> DocOptions {
@@ -1003,10 +1044,24 @@ fn many_heads_long_prefix(k: u64, m: u64) -> Vec<u8> {
 /// move keep no copy of their keys and the keys of its heads share its prefix, so `k` heads and
 /// `m` positions are `k + m` ids, whether the move waits for its heads (they do not exist), is
 /// integrated without effect (its prefix is past the depth) or has effect (every section of a
-/// document moved, with no prefix and with the deepest). The time is held too: twice the input
-/// takes less than four times as long. `ATTACK_N` sets the size
+/// document moved, with no prefix and with the deepest). `ATTACK_N` sets the size of those
 /// (`ATTACK_N=8000 /usr/bin/time -l cargo test --release --test moves_attacked -- --nocapture
 /// a_move_of_many_heads_with_a_long_prefix`).
+///
+/// The time is held too, by how it grows with the bytes over four sizes, each doubling the one
+/// before, each the least of several runs taken in turns ([`fastest_of`], [`growth`]), and never by
+/// a time of the machine's. A move that waits (1,000 to 8,000 heads with as long a prefix: the
+/// decoding) grows as its bytes to the power 1.0, a decoding in the square of the heads 1.96: held
+/// under [`SQUARE`]. A move of every section of a document in the reverse order (2,000 to 16,000
+/// sections: the integration, every section placed again) grows as 1.0, also held under
+/// [`SQUARE`], and is held against the load of its document, measured right before it and in
+/// proportion to the sections too, so that what the machine does at that moment weighs on both
+/// (the least of each): the move costs about as much as the load at every size (0.95 to 1.1
+/// times; 0.6 to 1.5 on a machine running four times the tests beside fourteen loops on fourteen
+/// cores), where looking each head up by a scan of the move's heads, as it was, cost 1.8 times
+/// the load at 2,000 sections and 7 times at 16,000 (a growth of 1.56 alone): held under 3 times
+/// at every size. These sizes are fixed, whatever `ATTACK_N` says: past about 64,000 sections
+/// what the sequence costs to be made again shows (README, Limits, "Time").
 #[test]
 fn a_move_of_many_heads_with_a_long_prefix() {
     let n: u64 = std::env::var("ATTACK_N")
@@ -1015,22 +1070,18 @@ fn a_move_of_many_heads_with_a_long_prefix() {
         .unwrap_or(2000);
     let held_at_most = |bytes: usize| 50 * bytes + (1 << 20);
     let mut wrong = Vec::new();
-    let mut times = Vec::new();
     for k in [n / 2, n] {
         let u = many_heads_long_prefix(k, k);
         let mut d = new_doc(1);
         let before = now_allocated();
         peak_allocated();
-        let t = std::time::Instant::now();
         let r = d.import(&u);
-        let e = t.elapsed();
         let peak = peak_allocated().saturating_sub(before);
         let held = now_allocated().saturating_sub(before);
         println!(
-            "k = m = {k}: {} bytes of input, import {:?} in {:.3} s, {:.2} MB held, {:.2} MB at most",
+            "k = m = {k}: {} bytes of input, import {:?}, {:.2} MB held, {:.2} MB at most",
             u.len(),
             r.as_ref().map(|i| (i.integrated, i.pending)),
-            e.as_secs_f64(),
             held as f64 / 1048576.0,
             peak as f64 / 1048576.0
         );
@@ -1043,7 +1094,6 @@ fn a_move_of_many_heads_with_a_long_prefix() {
                 u.len()
             ));
         }
-        times.push((u.len(), e.as_secs_f64()));
     }
     // Heads that exist: every one of them moved (in the reverse order) with a prefix that names
     // what is no position (integrated without effect), with none, with the deepest prefix that
@@ -1127,16 +1177,88 @@ fn a_move_of_many_heads_with_a_long_prefix() {
             ));
         }
     }
-    let (b0, t0) = times[0];
-    let (b1, t1) = times[1];
-    let bytes = b1 as f64 / b0 as f64;
-    let cost = t1 / t0.max(1e-9);
-    println!("input x{bytes:.1}, time x{cost:.1}");
-    // (Below a millisecond the clock says little.)
-    if t1 > 0.002 && cost >= bytes * bytes {
+    // The time: a move that waits (decoded, its heads looked for), and one that moves every
+    // section of a document (integrated, every section placed again).
+    let waiting: Vec<(u64, Vec<u8>)> = [1_000u64, 2_000, 4_000, 8_000]
+        .iter()
+        .map(|&k| (k, many_heads_long_prefix(k, k)))
+        .collect();
+    let sizes: Vec<u64> = waiting.iter().map(|w| w.0).collect();
+    let took = fastest_of(7, &sizes, |k| {
+        let u = &waiting.iter().find(|w| w.0 == k).unwrap().1;
+        let mut d = new_doc(1);
+        let t = std::time::Instant::now();
+        d.import(u).unwrap();
+        [t.elapsed().as_secs_f64()]
+    });
+    let points: Vec<(f64, f64)> = waiting
+        .iter()
+        .zip(&took)
+        .map(|((_, u), t)| (u.len() as f64, t[0]))
+        .collect();
+    // (Its size, the document's snapshot, its heads, the move.)
+    type Reversal = (u64, Vec<u8>, Vec<Id>, Vec<u8>);
+    let all: Vec<Reversal> = [2_000u64, 4_000, 8_000, 16_000]
+        .iter()
+        .map(|&n| {
+            let texts: Vec<String> = (0..n).map(|i| format!("p{i}")).collect();
+            let refs: Vec<&str> = texts.iter().map(|s| s.as_str()).collect();
+            let (base, h) = paragraphs(&refs);
+            let reversed: Vec<Id> = h.iter().rev().copied().collect();
+            let mut c = Craft::new(&[1, 9]);
+            c.move_op(9, 0, 1_000_000, &reversed, &[], None, None, None);
+            (n, base.snapshot(), h, c.bytes())
+        })
+        .collect();
+    let sizes: Vec<u64> = all.iter().map(|a| a.0).collect();
+    // (The move, and the load of its document right before it, which costs about as much, in
+    // proportion to the sections, and shares the machine of that moment with it: the least of
+    // each, and the one against the other.)
+    let took_all = fastest_of(4, &sizes, |n| {
+        let (_, snap, h, u) = all.iter().find(|a| a.0 == n).unwrap();
+        let t = std::time::Instant::now();
+        let mut d = load(snap, 2);
+        let loaded = t.elapsed().as_secs_f64();
+        d.transact()
+            .move_sections(&[h[1]], Destination::Before(h[0]))
+            .unwrap();
+        d.close_group();
+        let t = std::time::Instant::now();
+        let r = d.import(u).unwrap();
+        let e = t.elapsed().as_secs_f64();
+        assert_eq!((r.integrated, r.pending), (1, 0));
+        [e, loaded]
+    });
+    let points_all: Vec<(f64, f64)> = all
+        .iter()
+        .zip(&took_all)
+        .map(|((_, _, _, u), t)| (u.len() as f64, t[0]))
+        .collect();
+    let against_load: Vec<(f64, f64)> = all
+        .iter()
+        .zip(&took_all)
+        .map(|((_, _, _, u), t)| (u.len() as f64, t[0] / t[1].max(1e-9)))
+        .collect();
+    println!("a move of every section against the load of its document: {against_load:?}");
+    if let Some((bytes, r)) = against_load.iter().find(|p| p.1 >= 3.0) {
         wrong.push(format!(
-            "the cost of a crafted move grows with the square of its bytes: input x{bytes:.1}, time x{cost:.1}"
+            "a move of every section, {bytes} bytes, costs {r:.1} times the load of its document (held under 3): {against_load:?}"
         ));
+    }
+    for (what, points) in [
+        ("a move that waits", &points),
+        ("a move of every section", &points_all),
+    ] {
+        let g = growth(points);
+        for (bytes, t) in points.iter() {
+            println!("{what}: {bytes} bytes, {:.3} ms", t * 1e3);
+        }
+        println!("{what}: growth {g:.2} (1: in proportion to its bytes, 2: their square)");
+        if g >= SQUARE {
+            wrong.push(format!(
+                "the cost of {what} grows as its bytes to the power {g:.2} (held under {SQUARE}): {points:?}"
+            ));
+        }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
@@ -1493,62 +1615,106 @@ fn an_undo_of_one_counter_of_a_move() {
 
 // ----- what a split costs once splits were undone ------------------------------------------------
 
-/// What a new head (a split), its undo and a move cost on a document of 10,000 sections once a
-/// move was made, as the number of undone splits in its history grows: every undone split is
-/// placed again at every new head, and past 32 the whole order is checked (`Doc` keeps the
-/// undone heads for good). Printed; held under 0.5 ms a split. In a debug build: 0.07 ms with
-/// none, 0.43 ms with 10, 8.6 ms with 40, 10.4 ms with 200, 19.7 ms with 1,000 (the undo of a
-/// split 0.03 to 3.3 ms, a move 0.05 to 2.7 ms).
-#[test]
-fn a_split_on_a_long_document_with_undone_splits() {
-    let texts: Vec<String> = (0..10_000)
+/// What a new head (a split), its undo and a move cost on a document of `n` sections once a move
+/// was made, with each number of undone splits of `undone_splits` in its history (`Doc` keeps the
+/// undone heads for good): for each, the fastest of nine rounds (seconds), each round a split at
+/// another place, its undo, and a move with its undo.
+fn split_costs(n: usize, undone_splits: &[usize]) -> Vec<(usize, [f64; 3])> {
+    let texts: Vec<String> = (0..n)
         .map(|i| format!("paragraph {i} of a long text"))
         .collect();
     let refs: Vec<&str> = texts.iter().map(|s| s.as_str()).collect();
     let (base, h) = paragraphs(&refs);
     let mut d = load(&base.snapshot(), 2);
-    mv(&mut d, &[h[5000]], Destination::Before(h[10]));
-    let mut worst = 0f64;
+    mv(&mut d, &[h[n / 2]], Destination::Before(h[10]));
+    let mut out = Vec::new();
     let mut undone = 0usize;
-    for target in [0usize, 10, 40, 200, 1000] {
+    for &target in undone_splits {
         while undone < target {
-            let p = at(&d, h[(undone * 97 + 13) % 10_000], 4);
+            let p = at(&d, h[(undone * 97 + 13) % n], 4);
             split(&mut d, p);
             assert!(d.undo().unwrap());
             undone += 1;
         }
         d.clear_undo();
-        let mut times = [0f64; 3];
-        for round in 0..5 {
-            let p = at(&d, h[(round * 1999 + 7) % 10_000], 6);
+        let mut times = [f64::MAX; 3];
+        for round in 0..9 {
+            let p = at(&d, h[(round * 1999 + 7) % n], 6);
             let t = std::time::Instant::now();
             split(&mut d, p);
-            times[0] += t.elapsed().as_secs_f64() / 5.0;
+            times[0] = times[0].min(t.elapsed().as_secs_f64());
             let t = std::time::Instant::now();
             assert!(d.undo().unwrap());
-            times[1] += t.elapsed().as_secs_f64() / 5.0;
+            times[1] = times[1].min(t.elapsed().as_secs_f64());
             let t = std::time::Instant::now();
             d.transact()
                 .move_sections(
-                    &[h[(round * 31 + 100) % 10_000]],
+                    &[h[(round * 31 + 100) % n]],
                     Destination::Before(h[round + 1]),
                 )
                 .unwrap();
             d.close_group();
-            times[2] += t.elapsed().as_secs_f64() / 5.0;
+            times[2] = times[2].min(t.elapsed().as_secs_f64());
             assert!(d.undo().unwrap());
         }
         d.check_invariants().unwrap();
         println!(
-            "{undone} undone splits: a split {:.3} ms, its undo {:.3} ms, a move {:.3} ms",
+            "{n} sections, {target} undone splits: a split {:.3} ms, its undo {:.3} ms, a move {:.3} ms",
             times[0] * 1e3,
             times[1] * 1e3,
             times[2] * 1e3
         );
-        worst = worst.max(times[0]);
+        out.push((target, times));
     }
+    out
+}
+
+/// A split, its undo and a move on a document of 10,000 sections, with none to 1,000 undone
+/// splits in its history, stay about as cheap as on a document of 100 sections with none: each
+/// is held to less than 40 times that, measured in the same run, so the speed of the machine does
+/// not enter it (the fastest of nine rounds each, `split_costs`). Today at most about 8 times for
+/// a split and its undo and 2 for a move, 10 on a machine running four times the tests beside
+/// fourteen loops on fourteen cores (in a debug build on a laptop: a split 0.019 ms on the
+/// short document, 0.026 ms on the long one with none, 0.14 ms with 1,000). Placing every undone
+/// split again at every new head makes a split about 450 times as long from 40 undone splits on
+/// (9 ms with 40, 21 ms with 1,000), and placing every section again at every split about 100
+/// times (9 ms).
+#[test]
+fn a_split_on_a_long_document_with_undone_splits() {
+    let short = split_costs(100, &[0])[0].1;
+    let mut wrong = Vec::new();
+    for (undone, times) in &split_costs(10_000, &[0, 10, 40, 200, 1000]) {
+        for (i, what) in ["a split", "its undo", "a move"].iter().enumerate() {
+            let ratio = times[i] / short[i].max(1e-9);
+            if ratio >= 40.0 {
+                wrong.push(format!(
+                    "{what} with {undone} undone splits takes {ratio:.0} times as long as on a short document ({:.3} ms against {:.3} ms)",
+                    times[i] * 1e3,
+                    short[i] * 1e3
+                ));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The same held to a time: a split takes less than 0.25 ms at worst in a release build (today
+/// about 0.02 ms on a laptop; placing every undone split again made it about 2 ms), 2.5 ms in a
+/// debug build. Run with the long runs (`cargo test --release -- --ignored`), on one thread.
+#[test]
+#[ignore = "a time of the machine's: cargo test --release --test moves_attacked -- --ignored --test-threads=1 a_split_on_a_long_document_takes_a_bounded_time"]
+fn a_split_on_a_long_document_takes_a_bounded_time() {
+    let bound = if cfg!(debug_assertions) {
+        2.5e-3
+    } else {
+        0.25e-3
+    };
+    let worst = split_costs(10_000, &[0, 10, 40, 200, 1000])
+        .iter()
+        .map(|c| c.1[0])
+        .fold(0f64, f64::max);
     assert!(
-        worst < 0.5e-3,
+        worst < bound,
         "a split takes {:.3} ms at worst",
         worst * 1e3
     );

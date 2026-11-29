@@ -742,6 +742,7 @@ impl Doc {
             lamport,
             len: k,
             body: Body::Move {
+                order: crate::op::head_order(heads),
                 heads: heads.into(),
                 prefix,
                 gap,

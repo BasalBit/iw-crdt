@@ -182,13 +182,16 @@ pub(crate) enum Body {
     /// keep no copy of their keys: a choice is named by its position, which is enough to tell
     /// it from every other (`MOVE_CHOICE`), and its key is made from the move when it is read
     /// (`Doc::choice_prefix`), so a move holds its heads and its prefix once, whatever their
-    /// numbers.
+    /// numbers. `order` is the places of `heads` in the order of their ids ([`head_order`]),
+    /// so that the place of a head in the move is found by a binary search and not by a scan of
+    /// every head (a scan for each head is the square of the heads).
     Move {
         heads: Prefix,
         prefix: Prefix,
         gap: Option<Id>,
         left: Option<Id>,
         right: Option<Id>,
+        order: HeadOrder,
     },
     /// What an undo or a redo shows of the key of the section of `head`: the key its choice
     /// `of` gave it (none: its initial key). `write` is that, as the registers keep it.
@@ -197,6 +200,24 @@ pub(crate) enum Body {
 
 /// Positions, or heads: the components of a key but its last, or the heads a move names.
 pub(crate) type Prefix = Arc<[Id]>;
+
+/// The places of a move's heads in the order of their ids (`Body::Move`'s `order`).
+pub(crate) type HeadOrder = Arc<[usize]>;
+
+/// The places of `heads` (no head twice) in the order of their ids.
+pub(crate) fn head_order(heads: &[Id]) -> HeadOrder {
+    let mut order: Vec<usize> = (0..heads.len()).collect();
+    order.sort_unstable_by_key(|&i| heads[i]);
+    order.into()
+}
+
+/// The place of `h` among `heads` (`order`: their [`head_order`]).
+pub(crate) fn head_place(heads: &[Id], order: &[usize], h: Id) -> Option<usize> {
+    order
+        .binary_search_by(|&i| heads[i].cmp(&h))
+        .ok()
+        .map(|j| order[j])
+}
 
 /// No positions (one allocation for all of them).
 pub(crate) fn no_prefix() -> Prefix {
@@ -315,7 +336,7 @@ impl Op {
                 write.value().map_or(0, value)
             }
             Body::Undo { targets } => targets.len() * 24,
-            Body::Move { heads, prefix, .. } => heads.len() * 16 + prefix.len() * 16,
+            Body::Move { heads, prefix, .. } => heads.len() * 24 + prefix.len() * 16,
             Body::KeyBack { .. } => 0,
         };
         std::mem::size_of::<Op>() + 160 + held
@@ -499,4 +520,26 @@ pub(crate) fn normalize_ranges(mut v: Vec<IdRange>) -> Vec<IdRange> {
         out.push(r);
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{head_order, head_place};
+    use crate::id::{Id, PeerId};
+
+    /// Every head of a move is found at its place in the move, in any order of the heads and of
+    /// their peers, and an id that is none of them is not.
+    #[test]
+    fn a_head_is_found_at_its_place() {
+        let id = |p: u64, c: u64| Id::new(PeerId::new(p).unwrap(), c);
+        let heads = [id(3, 7), id(1, 9), id(3, 2), id(2, 0), id(1, 1), id(9, 4)];
+        let order = head_order(&heads);
+        for (i, h) in heads.iter().enumerate() {
+            assert_eq!(head_place(&heads, &order, *h), Some(i));
+        }
+        for other in [id(3, 3), id(1, 0), id(4, 4), id(9, 5)] {
+            assert_eq!(head_place(&heads, &order, other), None);
+        }
+        assert_eq!(head_place(&[], &head_order(&[]), id(1, 1)), None);
+    }
 }

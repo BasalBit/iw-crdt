@@ -949,6 +949,7 @@ fn read_op(r: &mut Reader<'_>, t: &Tables, limits: &Limits, version: u64) -> Res
             let right = read_ref(r, t)?;
             (
                 Body::Move {
+                    order: crate::op::head_order(&heads),
                     heads: heads.into(),
                     prefix: prefix.into(),
                     gap,

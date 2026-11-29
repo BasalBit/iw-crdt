@@ -433,12 +433,12 @@ fn derived_from_and_inserted_say_the_same_on_every_replica() {
 
 // ----- many writes at one place -------------------------------------------------------------
 
-#[test]
-fn many_writes_right_after_one_deleted_head_stay_cheap() {
+/// `n` writes right after one deleted head (a head every fifty, text otherwise), each its own
+/// group, into a fresh document: the document, the head, and the seconds the writes took.
+fn writes_after_a_deleted_head(n: usize) -> (Doc, Vec<Id>, f64) {
     let (mut d, h) = paragraphs(&["ab", "cd", "ef"]);
     delete_shown(&mut d, "cd");
     delete_elem(&mut d, h[1]);
-    let n = 4_000;
     let t0 = std::time::Instant::now();
     for i in 0..n {
         let mut t = d.transact();
@@ -452,7 +452,38 @@ fn many_writes_right_after_one_deleted_head_stay_cheap() {
         drop(t);
         d.close_group();
     }
-    let took = t0.elapsed();
+    (d, h, t0.elapsed().as_secs_f64())
+}
+
+/// How time grows with size: the slope of the least-squares line through the points (log size,
+/// log seconds), so 1 is a cost in proportion and 2 the square, judged over every size at once.
+fn growth(points: &[(f64, f64)]) -> f64 {
+    let n = points.len() as f64;
+    let mx = points.iter().map(|p| p.0.ln()).sum::<f64>() / n;
+    let my = points.iter().map(|p| p.1.ln()).sum::<f64>() / n;
+    let sxy: f64 = points
+        .iter()
+        .map(|p| (p.0.ln() - mx) * (p.1.ln() - my))
+        .sum();
+    let sxx: f64 = points.iter().map(|p| (p.0.ln() - mx).powi(2)).sum();
+    sxy / sxx
+}
+
+/// Many writes right after one deleted head stay in proportion to their number. Judged by how
+/// the time grows from 1,000 to 8,000 writes, each size the fastest of five runs taken in turns
+/// (a shared machine adds time to a run and never takes it away), and never by a time of the
+/// machine's: about 1.0 (1,000 writes 5 ms in a debug build on a laptop, 8,000 writes 40 ms); a
+/// cost of the square of the writes is 2, and fails from 1.5 on.
+#[test]
+fn many_writes_right_after_one_deleted_head_stay_cheap() {
+    let sizes = [1_000usize, 2_000, 4_000, 8_000];
+    let mut fastest = [f64::MAX; 4];
+    for _ in 0..5 {
+        for (i, &n) in sizes.iter().enumerate() {
+            fastest[i] = fastest[i].min(writes_after_a_deleted_head(n).2);
+        }
+    }
+    let (mut d, h, _) = writes_after_a_deleted_head(4_000);
     d.check_invariants().unwrap();
     let mut e = copy(&d, 2);
     e.transact()
@@ -460,13 +491,20 @@ fn many_writes_right_after_one_deleted_head_stay_cheap() {
         .unwrap();
     e.close_group();
     sync(&mut d, &mut e);
-    println!(
-        "{n} writes right after one deleted head: {:.0} ms",
-        took.as_secs_f64() * 1e3
+    let points: Vec<(f64, f64)> = sizes
+        .iter()
+        .zip(fastest)
+        .map(|(&n, t)| (n as f64, t.max(1e-9)))
+        .collect();
+    let g = growth(&points);
+    for (n, t) in &points {
+        println!("{n} writes right after one deleted head: {:.1} ms", t * 1e3);
+    }
+    println!("growth {g:.2} (1: in proportion, 2: the square)");
+    assert!(
+        g < 1.5,
+        "the cost of writes right after one deleted head grows as their number to the power {g:.2}: {points:?}"
     );
-    // About 2 s in a debug build on a laptop for a cost linear in the writes; a cost of the square
-    // of the writes would take minutes.
-    assert!(took.as_secs() < 60, "{n} writes took {took:?}");
 }
 
 // ----- the property test ------------------------------------------------------------------

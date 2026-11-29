@@ -162,4 +162,17 @@ Made ready for a repository of its own (2026-11-27; no change of behaviour):
   `tests/moves_converge.rs` (its long run `moves_and_undos_converge_long`, sized by
   `CRDT_SESSIONS`, `CRDT_SEED` and `CRDT_STEPS` like the others).
 
+Fixed (2026-11-29; the format is unchanged):
+
+- **A move of many sections is integrated in time in proportion to them.** Each section's choice
+  looked its head up by a scan of the move's heads, so a move of every section of a document took
+  the square of the sections (32,000 sections, 125 KB: 0.84 s in a release build; 67 ms now), and
+  placing every section again cut them from the last, each cut walking over the leaves emptied after
+  it. README, Limits, "Time", says what a move of many sections still costs.
+- **The timing checks of the tests hold on a slow, shared machine, and catch more**: each takes the
+  fastest of several runs and is judged by how the time grows over four sizes, or against a cost
+  measured in the same run, never by a time of the machine's (a split's time is held in an ignored
+  test, run with the long runs). The checks they replace let a decoding of a move in the square of
+  its heads pass, and a write after a deleted head in the square of the writes.
+
 Known limits are in the README ("Limits").

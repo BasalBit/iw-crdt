@@ -211,7 +211,12 @@ Each is tested (the crate's `tests/`, which need no other crate).
   20,000: 4 s; forwards, as people type, 28 ms), and n writers' first characters in n times n (20,000:
   3 s). **Moves into one gap** keep a list of positions with their indices: each move put before the
   others there is a pass over that list (10,000 crafted moves into one gap, each before the last one,
-  150 KB: 0.7 s; 20,000: 3 s; appended at its end: 0.05 s). A
+  150 KB: 0.7 s; 20,000: 3 s; appended at its end: 0.05 s). **A move of more than 32 sections** places
+  every section of the document again, about what a load of the document costs (a move of every
+  section of a document of 16,000 sections, 61 KB: 26 ms; of 128,000 sections, 0.5 MB: 0.6 s, where
+  its load takes 0.34 s): the sequence numbers its leaves again at every split of one, which grows as
+  the square of the leaves and shows past about 64,000 sections, in a load too, and the leaves such a
+  move empties stay until the document is loaded again. A
   document cut into a million separate pieces (a character typed at a random place a million times)
   loads in about 5 s and a keystroke in it takes 0.1 ms at the 99th percentile; a book typed from start
   to end is 40,000 pieces and loads in 35 ms.
