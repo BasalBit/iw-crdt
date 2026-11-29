@@ -1381,6 +1381,10 @@ impl Model {
                     }
                 }
             }
+            Change::Move { from, len, to, .. } => {
+                let moved: Vec<_> = self.units.drain(*from..*from + *len).collect();
+                self.units.splice(*to..*to, moved);
+            }
             Change::Field { .. } | Change::Map { .. } => {}
             Change::Reset => panic!("too much changed"),
         }
@@ -2893,6 +2897,16 @@ fn apply_changes_to_mirror(
                             u.2.insert(key.to_string(), format!("{value:?}"));
                         }
                     }
+                }
+                Change::Move { from, len, to, .. } => {
+                    if from + len > mirror.len() {
+                        return Err(format!("a move {from}+{len} past {}", mirror.len()));
+                    }
+                    let moved: Vec<MirrorUnit> = mirror.drain(from..from + len).collect();
+                    if to > mirror.len() {
+                        return Err(format!("a move to {to} past {}", mirror.len()));
+                    }
+                    mirror.splice(to..to, moved);
                 }
                 Change::Field { .. } | Change::Map { .. } => {}
             }

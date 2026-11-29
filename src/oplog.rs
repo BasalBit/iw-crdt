@@ -20,6 +20,13 @@ pub(crate) struct OpLog {
     /// Per peer index: (first counter, log index) of each of its operations,
     /// in counter order.
     by_peer: Vec<Vec<(u64, u32)>>,
+    /// Operations that insert an embed that is no head (`Doc::plain_embeds`).
+    plain_embeds: u64,
+}
+
+/// Whether operation `op` inserts an embed that is no head of a section.
+fn is_plain_embed(op: &Op) -> bool {
+    matches!(op.body, crate::op::Body::Embed { head: None, .. })
 }
 
 impl OpLog {
@@ -28,7 +35,13 @@ impl OpLog {
             sealed: Vec::new(),
             open: Arc::new(Vec::with_capacity(CHUNK)),
             by_peer: Vec::new(),
+            plain_embeds: 0,
         }
+    }
+
+    /// How many operations of the log insert an embed that is no head.
+    pub fn plain_embeds(&self) -> u64 {
+        self.plain_embeds
     }
 
     pub fn len(&self) -> u32 {
@@ -72,6 +85,9 @@ impl OpLog {
         if let Some(l) = self.by_peer.get_mut(peer as usize) {
             l.pop();
         }
+        if is_plain_embed(&op) {
+            self.plain_embeds -= 1;
+        }
         Some(op)
     }
 
@@ -91,6 +107,9 @@ impl OpLog {
             list.reserve_exact(1);
         }
         list.push((op.id.counter, i));
+        if is_plain_embed(&op) {
+            self.plain_embeds += 1;
+        }
         Arc::make_mut(&mut self.open).push(op);
         i
     }

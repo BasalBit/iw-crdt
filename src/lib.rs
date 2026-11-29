@@ -55,6 +55,7 @@ mod oplog;
 mod pending;
 mod registers;
 mod rope;
+mod sections;
 mod sets;
 mod sync;
 mod txn;
@@ -72,7 +73,8 @@ pub use doc::{Choice, Chunk, Chunks, Doc, DocOptions, MarkSetId, Marks, Placemen
 pub use error::{DecodeError, Error, LimitKind, Limits};
 pub use id::{DocId, Id, IdRange, PeerId, VersionVector};
 pub use integrate::InsertMarks;
+pub use sections::Destination;
 pub use sync::{BytesJob, ImportPolicy, Imported, PendingInfo, UpdateInfo, update_info};
 pub use txn::{Commit, Transaction};
-pub use undo::UndoLimits;
+pub use undo::{RedoDeletion, UndoLimits};
 pub use value::{Expand, MarkRules, Reach, Unit, Value};

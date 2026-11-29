@@ -135,7 +135,8 @@ pub(crate) enum Body {
         copies: Copies,
         text: String,
     },
-    /// One embedded object with its first fields.
+    /// One embedded object with its first fields. `head`: it is the head of a section, whose
+    /// initial key is these positions and itself (`sections.rs`); `None`: a plain embed.
     Embed {
         left: Option<Id>,
         right: Option<Id>,
@@ -144,6 +145,7 @@ pub(crate) enum Body {
         marks: Pairs,
         copies: Copies,
         fields: Pairs,
+        head: Option<Prefix>,
     },
     /// Elements made invisible (ranges sorted and disjoint).
     Delete { targets: Vec<IdRange> },
@@ -173,6 +175,49 @@ pub(crate) enum Body {
     },
     /// Undo counts of this peer's own earlier operations.
     Undo { targets: Vec<UndoTarget> },
+    /// The sections of `heads` shown, in that order, at a place: `heads.len()` positions
+    /// (this operation's counters) inserted into the positions list of `gap` (a head; none:
+    /// the end of the list) between `left` and `right` (positions of that list), and for each
+    /// head a choice of its key: `prefix`, its position, itself (`sections.rs`). The choices
+    /// keep no copy of their keys: a choice is named by its position, which is enough to tell
+    /// it from every other (`MOVE_CHOICE`), and its key is made from the move when it is read
+    /// (`Doc::choice_prefix`), so a move holds its heads and its prefix once, whatever their
+    /// numbers.
+    Move {
+        heads: Prefix,
+        prefix: Prefix,
+        gap: Option<Id>,
+        left: Option<Id>,
+        right: Option<Id>,
+    },
+    /// What an undo or a redo shows of the key of the section of `head`: the key its choice
+    /// `of` gave it (none: its initial key). `write` is that, as the registers keep it.
+    KeyBack { head: Id, write: Write },
+}
+
+/// Positions, or heads: the components of a key but its last, or the heads a move names.
+pub(crate) type Prefix = Arc<[Id]>;
+
+/// No positions (one allocation for all of them).
+pub(crate) fn no_prefix() -> Prefix {
+    static NONE: OnceLock<Prefix> = OnceLock::new();
+    NONE.get_or_init(|| Vec::new().into()).clone()
+}
+
+/// What the place register of a head keeps of a move's choice for it: no value. A choice of a
+/// key is told from every other by its id, the position the move made for the head (two choices
+/// never give one key: their last positions differ), so its value is made from that id when it
+/// is read (`position_value`), and nothing is kept or copied for each head (a move of `k` heads
+/// with a prefix of `m` positions holds `k + m` ids, not `k * m`).
+pub(crate) static MOVE_CHOICE: Write = Write::Choice(Value::Null);
+
+/// The value of a move's choice of a key: its position, as its peer and counter, little-endian
+/// (equal for one choice, different for any two).
+pub(crate) fn position_value(id: Id) -> Value {
+    let mut b = Vec::with_capacity(16);
+    b.extend_from_slice(&id.peer.get().to_le_bytes());
+    b.extend_from_slice(&id.counter.to_le_bytes());
+    Value::Bytes(b.into())
 }
 
 /// An operation: its first id, its Lamport time (each element of a text takes
@@ -221,6 +266,8 @@ impl Op {
                 }
             }
             Body::Undo { .. } => 7,
+            Body::Move { .. } => 13,
+            Body::KeyBack { .. } => 14,
         }
     }
 
@@ -248,8 +295,15 @@ impl Op {
                 marks,
                 copies,
                 fields,
+                head,
                 ..
-            } => seen.len() * 16 + pairs(marks) + copies.len() * 32 + pairs(fields),
+            } => {
+                seen.len() * 16
+                    + pairs(marks)
+                    + copies.len() * 32
+                    + pairs(fields)
+                    + head.as_ref().map_or(0, |h| h.len() * 16)
+            }
             Body::Delete { targets } => targets.len() * 24,
             Body::Mark {
                 value: v,
@@ -261,6 +315,8 @@ impl Op {
                 write.value().map_or(0, value)
             }
             Body::Undo { targets } => targets.len() * 24,
+            Body::Move { heads, prefix, .. } => heads.len() * 16 + prefix.len() * 16,
+            Body::KeyBack { .. } => 0,
         };
         std::mem::size_of::<Op>() + 160 + held
     }
@@ -343,6 +399,13 @@ impl Op {
                         return false;
                     }
                 }
+                if let Body::Embed { head: Some(p), .. } = &self.body {
+                    for id in p.iter() {
+                        if !f(*id) {
+                            return false;
+                        }
+                    }
+                }
             }
             Body::Delete { targets } => {
                 for r in targets {
@@ -365,6 +428,26 @@ impl Op {
             }
             Body::Field { target, .. } => {
                 if !f(*target) {
+                    return false;
+                }
+            }
+            Body::Move {
+                heads,
+                prefix,
+                gap,
+                left,
+                right,
+                ..
+            } => {
+                let named = heads.iter().chain(prefix.iter());
+                for id in named.chain([gap, left, right].into_iter().flatten()) {
+                    if !f(*id) {
+                        return false;
+                    }
+                }
+            }
+            Body::KeyBack { head, .. } => {
+                if !f(*head) {
                     return false;
                 }
             }

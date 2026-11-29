@@ -17,6 +17,7 @@ use crate::op::{
 };
 use crate::registers::{RegEntry, RegKey};
 use crate::rope::{M, Piece};
+use crate::sections::{LEND, LPos};
 use crate::sets::LEAF;
 use crate::txn::Made;
 use crate::value::{Expand, Reach, Value};
@@ -86,6 +87,8 @@ fn goes_on(op: &Op, right: Option<Id>, rv: Option<Id>, seen: &Vv, marks: &Pairs)
 pub(crate) enum NewContent<'a> {
     Text(&'a str),
     Embed(Pairs),
+    /// An embed that is the head of a section (`sections.rs`).
+    Head(Pairs),
 }
 
 impl Doc {
@@ -217,6 +220,78 @@ impl Doc {
         } else {
             None
         };
+        self.insert_placed(pos, v, v, w, content, marks, copies)
+    }
+
+    /// A local insertion right after element `after` in the list, whatever its state (visible,
+    /// deleted, its insertion undone); `None`: at the start of the list. Its origins are `after`
+    /// (`left`), the element after it in the list (`right`) and the first visible element after
+    /// the place in the order shown (`rv`): a choice of origins any writer can make, which every
+    /// replica integrates as it integrates an insertion whose `left` was deleted meanwhile. It is
+    /// shown right after `after` in its section, wherever that section is shown.
+    pub(crate) fn local_insert_after(
+        &mut self,
+        after: Option<Id>,
+        content: NewContent<'_>,
+        marks: InsertMarks<'_>,
+    ) -> Result<Id, Error> {
+        let Some(after) = after else {
+            return self.local_insert(0, content, marks, crate::op::no_copies());
+        };
+        let m = self.unit_m();
+        let at = self.locate_id(after).ok_or(Error::UnknownElement(after))?;
+        let p = *self.piece(at);
+        let k = (after.counter - p.counter) as u32;
+        let before = self.before_piece(at).get(m);
+        let pos = (before
+            + if p.visible() {
+                self.units_of_first(&p, k + 1, m)
+            } else {
+                0
+            }) as usize;
+        let len = self.len();
+        let w = if pos < len {
+            let (wat, wk, _) = self
+                .find_unit(m, pos as u64)
+                .ok_or(Error::OutOfRange { pos, len })?;
+            Some((wat, wk))
+        } else {
+            None
+        };
+        let shown_before = if pos > 0 {
+            let (vat, vk, _) = self
+                .find_unit(m, pos as u64 - 1)
+                .ok_or(Error::OutOfRange { pos, len })?;
+            Some((vat, vk))
+        } else {
+            None
+        };
+        self.insert_placed(
+            pos,
+            Some((at, k)),
+            shown_before,
+            w,
+            content,
+            marks,
+            crate::op::no_copies(),
+        )
+    }
+
+    /// An insertion right after element `v` of the list (`None`: at its start), shown at visible
+    /// position `pos`; `shown_before` and `w` are the visible elements before and after the place
+    /// in the order shown (what inherited marks are read from; `w` is the insertion's `rv`).
+    #[allow(clippy::too_many_arguments)]
+    fn insert_placed(
+        &mut self,
+        pos: usize,
+        v: Option<((u32, usize), u32)>,
+        shown_before: Option<((u32, usize), u32)>,
+        w: Option<((u32, usize), u32)>,
+        content: NewContent<'_>,
+        marks: InsertMarks<'_>,
+        copies: Copies,
+    ) -> Result<Id, Error> {
+        let m = self.unit_m();
         let (n, bytes, utf16, embed) = match &content {
             NewContent::Text(t) => {
                 if t.len() > self.opts.limits.max_string_bytes {
@@ -229,7 +304,7 @@ impl Doc {
                     false,
                 )
             }
-            NewContent::Embed(f) => {
+            NewContent::Embed(f) | NewContent::Head(f) => {
                 if f.len() > self.opts.limits.max_fields {
                     return Err(Error::Limit(LimitKind::Fields));
                 }
@@ -240,11 +315,29 @@ impl Doc {
                 (1, 1, 1, true)
             }
         };
+        // A head takes the positions of the key of the section it is made in (that of the
+        // element before it): it is shown right after the part it is cut from (DESIGN.md).
+        let prefix = match &content {
+            NewContent::Head(_) => {
+                let p = match v {
+                    Some((at, _)) => match self.section_of_piece(at) {
+                        Some(h) => self.key_prefix(h).to_prefix(),
+                        None => crate::op::no_prefix(),
+                    },
+                    None => crate::op::no_prefix(),
+                };
+                if p.len() + 1 > crate::sections::MAX_KEY {
+                    return Err(Error::Limit(LimitKind::KeyDepth));
+                }
+                Some(p)
+            }
+            _ => None,
+        };
         if self.vv[self.me as usize] + n > MAX_ID + 1 {
             return Err(Error::Limit(LimitKind::Counter));
         }
         let explicit_pairs: Pairs = match marks {
-            InsertMarks::Inherit => self.inherit(v.map(|x| x.0), w.map(|x| x.0)),
+            InsertMarks::Inherit => self.inherit(shown_before.map(|x| x.0), w.map(|x| x.0)),
             InsertMarks::Exact(list) => {
                 for (k, x) in list {
                     self.check_key(k)?;
@@ -260,9 +353,11 @@ impl Doc {
             return Err(Error::Limit(LimitKind::Fields));
         }
         let left = v.map(|(at, k)| self.elem_id(at, k));
+        // The element after `left` in the list (which is the order shown but where a section
+        // left its place: `sections.rs`).
         let right = match v {
-            Some((at, k)) => self.next_elem(at, k),
-            None => self.first_elem(),
+            Some((at, k)) => self.list_next_elem(at, k),
+            None => self.list_first_elem(),
         };
         let rv = w.map(|(at, k)| self.elem_id(at, k));
         let explicit = self.intern_mset(explicit_pairs.clone());
@@ -340,6 +435,17 @@ impl Doc {
                     marks: explicit_pairs,
                     copies,
                     fields,
+                    head: None,
+                },
+                NewContent::Head(fields) => Body::Embed {
+                    left,
+                    right,
+                    rv,
+                    seen,
+                    marks: explicit_pairs,
+                    copies,
+                    fields,
+                    head: prefix.clone(),
                 },
             };
             let op = Op {
@@ -366,7 +472,12 @@ impl Doc {
                 counter,
                 len: n as u32,
                 rec,
-                byte_start: 0,
+                // (A head's piece is marked there: an embed has no text.)
+                byte_start: if prefix.is_some() {
+                    crate::rope::HEAD
+                } else {
+                    0
+                },
                 bytes,
                 utf16,
                 embed,
@@ -381,6 +492,10 @@ impl Doc {
             self.cap_piece(at);
             self.add_deps(left, rv, rec);
             self.note_copies(rec, counter);
+            if prefix.is_some() {
+                self.head_made((self.me, counter));
+                self.settle_sections();
+            }
         }
         self.vv[self.me as usize] = counter + n;
         self.undo_record_ops(counter, n);
@@ -581,6 +696,79 @@ impl Doc {
         }
     }
 
+    /// A local move of the sections of `heads` to `to` (the move rule, `Doc::plan_move`): one
+    /// `Move`, one register entry of the open group a head, what each showed before for its undo.
+    pub(crate) fn local_move(
+        &mut self,
+        heads: &[Id],
+        to: crate::sections::Destination,
+    ) -> Result<(), Error> {
+        let (prefix, gap, left, right) = self.plan_move(heads, to)?;
+        let k = heads.len() as u64;
+        let me = self.me;
+        if self.vv[me as usize] + k > MAX_ID + 1 {
+            return Err(Error::Limit(LimitKind::Counter));
+        }
+        let keys: Vec<RegKey> = heads
+            .iter()
+            .map(|h| RegKey::Place {
+                peer: self.known_peer(h.peer).expect("a head is known"),
+                counter: h.counter,
+            })
+            .collect();
+        type Before = (
+            crate::registers::Shown,
+            Option<crate::id::Stamp>,
+            bool,
+            u32,
+            Option<(usize, u32)>,
+        );
+        let before: Vec<Before> = keys
+            .iter()
+            .map(|key| {
+                let old = self.reg_state(key);
+                let old_at = self.shown_stamp(key);
+                let stood = self.stands(key, old.1);
+                let first = self.reg(key).map_or(0, |r| r.writes.len() as u32);
+                let open = self.open_entry(key).map(|e| (e.ops.len(), e.seen));
+                (old, old_at, stood, first, open)
+            })
+            .collect();
+        let counter = self.vv[me as usize];
+        let id = Id::new(self.peer, counter);
+        let lamport = self.next_lamport(k);
+        let op = Op {
+            id,
+            lamport,
+            len: k,
+            body: Body::Move {
+                heads: heads.into(),
+                prefix,
+                gap,
+                left,
+                right,
+            },
+        };
+        self.integrate(op, true);
+        for (i, (key, (old, old_at, stood, first, open))) in
+            keys.into_iter().zip(before).enumerate()
+        {
+            self.made(Made::Wrote(key.clone(), open));
+            let seen = self.reg(&key).map_or(0, |r| r.writes.len() as u32);
+            self.undo_record_reg(RegEntry {
+                key,
+                old,
+                stood,
+                old_at,
+                ops: vec![counter + i as u64],
+                first,
+                seen,
+                lead: None,
+            });
+        }
+        Ok(())
+    }
+
     pub(crate) fn field_key(&self, embed: Id, key: &str) -> Result<RegKey, Error> {
         self.check_key(key)?;
         let at = self.locate_id(embed).ok_or(Error::UnknownElement(embed))?;
@@ -636,8 +824,9 @@ impl Doc {
                 self.note_deletion(&targets, true);
             }
             4 => self.integrate_mark(rec, local),
-            5 | 6 | 8 | 9 => self.integrate_reg(rec),
+            5 | 6 | 8 | 9 | 14 => self.integrate_reg(rec),
             7 => self.integrate_undo(rec),
+            13 => self.integrate_move(rec),
             _ => {}
         }
         if local {
@@ -683,6 +872,7 @@ impl Doc {
             }
         }
         self.settle_deletions();
+        self.settle_sections();
     }
 
     /// The operations of peer `q` in counters `a .. b`, whose undo counts changed.
@@ -740,6 +930,12 @@ impl Doc {
             self.rope.refresh(at.0);
             if !was && self.piece(at).visible() && self.recording() {
                 self.change_visible(at, true);
+            }
+            // A head's key may be derived while its insertion is off (`sections.rs`).
+            if self.piece(at).head() {
+                let p = *self.piece(at);
+                self.section_dirty((p.peer, p.counter));
+                self.note_off_cut((p.peer, p.counter));
             }
         }
         // What was copied of them follows (DESIGN.md, "Copies").
@@ -849,9 +1045,8 @@ impl Doc {
         self.sweep_sets();
     }
 
-    /// The list index of the left origin of a piece's first element (-1: the
-    /// start).
-    fn origin_left_index(&self, p: &Piece) -> i64 {
+    /// The list place of the left origin of a piece's first element (`None`: the start).
+    fn origin_left_lp(&self, p: &Piece) -> Option<LPos> {
         let op = self.log.get(p.rec);
         let left = if p.counter == op.id.counter {
             match &op.body {
@@ -861,35 +1056,38 @@ impl Doc {
         } else {
             Some(Id::new(op.id.peer, p.counter - 1))
         };
-        match left {
-            None => -1,
-            Some(id) => self.elem_index_id(id).map_or(-1, |i| i as i64),
-        }
+        left.and_then(|id| self.lp_of(id))
     }
 
-    /// The list index of a piece's right origin (the list's length: the end).
-    fn origin_right_index(&self, p: &Piece, total: u64) -> u64 {
+    /// The list place of a piece's right origin (`LEND`: the end).
+    fn origin_right_lp(&self, p: &Piece) -> LPos {
         match &self.log.get(p.rec).body {
             Body::Text { right, .. } | Body::Embed { right, .. } => match right {
-                None => total,
-                Some(id) => self.elem_index_id(*id).unwrap_or(total),
+                None => LEND,
+                Some(id) => self.lp_of(*id).unwrap_or(LEND),
             },
-            _ => total,
+            _ => LEND,
         }
     }
 
     /// YjsMod's integration (FugueMax's order): where an element with these
-    /// origins goes. Only elements concurrent with it are scanned, a piece at
-    /// a time. An origin is compared by its id first, and by its index only
-    /// when the ids differ (in a run of siblings they mostly do not, or the
-    /// right origin is the next element).
-    fn scan(&self, left: i64, right: u64, origins: (Option<Id>, Option<Id>), new: Id) -> u64 {
-        let total = self.rope.total().elems;
-        let mut i = (left + 1) as u64;
-        if i >= total || i >= right {
+    /// origins goes, as a place in the list (FORMAT.md's scan; the list's order is the
+    /// rope's until a section leaves its place, `sections.rs`). Only elements concurrent
+    /// with it are scanned, a piece at a time. An origin is compared by its id first, and
+    /// by its place only when the ids differ (in a run of siblings they mostly do not, or
+    /// the right origin is the next element).
+    fn scan(
+        &self,
+        left: Option<LPos>,
+        right: LPos,
+        origins: (Option<Id>, Option<Id>),
+        new: Id,
+    ) -> LPos {
+        let mut i = self.lp_after(left);
+        if i == LEND || i >= right {
             return i;
         }
-        let Some((mut at, mut k)) = self.at_index(i) else {
+        let Some((mut at, mut k)) = self.at_lp(i) else {
             return i;
         };
         let mut dest = i;
@@ -898,7 +1096,7 @@ impl Doc {
             if !scanning {
                 dest = i;
             }
-            if i >= total || i >= right {
+            if i == LEND || i >= right {
                 break;
             }
             let p = *self.piece(at);
@@ -907,19 +1105,21 @@ impl Doc {
                 Body::Text { left, right, .. } | Body::Embed { left, right, .. } => (*left, *right),
                 _ => (None, None),
             };
-            let next = self.next_piece(at);
-            let end = i - k as u64 + p.len as u64;
+            let next = self.list_next_piece(at);
+            // The place after the piece (the start of the next section in the list when it
+            // ends its own).
+            let end = self.lp_norm((i.0, i.1 - k as u64 + p.len as u64));
             let o_left = if p.counter + k as u64 > op.id.counter {
                 Some(Id::new(op.id.peer, p.counter + k as u64 - 1))
             } else {
                 o_left
             };
-            let ol: i64 = if k > 0 {
-                i as i64 - 1
+            let ol: Option<LPos> = if k > 0 {
+                Some((i.0, i.1 - 1))
             } else if o_left == origins.0 {
                 left
             } else {
-                o_left.map_or(-1, |id| self.elem_index_id(id).map_or(-1, |x| x as i64))
+                o_left.and_then(|id| self.lp_of(id))
             };
             if ol < left {
                 break;
@@ -930,7 +1130,7 @@ impl Doc {
                 } else if o_right.is_some() && o_right == next.map(|n| self.elem_id(n, 0)) {
                     end
                 } else {
-                    o_right.map_or(total, |id| self.elem_index_id(id).unwrap_or(total))
+                    o_right.map_or(LEND, |id| self.lp_of(id).unwrap_or(LEND))
                 };
                 if or < right {
                     scanning = true;
@@ -955,7 +1155,7 @@ impl Doc {
             match next {
                 Some(n) => at = n,
                 None => {
-                    // The end of the list (`i` is its length).
+                    // The end of the list.
                     if !scanning {
                         dest = i;
                     }
@@ -966,8 +1166,8 @@ impl Doc {
         dest
     }
 
-    /// The piece after the one at `at` in the list.
-    fn next_piece(&self, at: (u32, usize)) -> Option<(u32, usize)> {
+    /// The piece after the one at `at` in the rope.
+    pub(crate) fn next_piece(&self, at: (u32, usize)) -> Option<(u32, usize)> {
         if at.1 + 1 < self.rope.leaves[at.0 as usize].pieces.len() {
             return Some((at.0, at.1 + 1));
         }
@@ -981,7 +1181,7 @@ impl Doc {
         None
     }
 
-    fn insert_at_index(&mut self, dest: u64, piece: Piece) -> (u32, usize) {
+    pub(crate) fn insert_at_index(&mut self, dest: u64, piece: Piece) -> (u32, usize) {
         match self.at_index(dest) {
             None => {
                 let last = self.rope.last();
@@ -1050,6 +1250,20 @@ impl Doc {
             ),
             _ => return,
         };
+        // A head whose positions all exist and are few enough; else a plain embed (FORMAT.md,
+        // version 3: the same on every replica).
+        let head = match &op.body {
+            Body::Embed {
+                head: Some(prefix), ..
+            } => {
+                prefix.len() < crate::sections::MAX_KEY
+                    && prefix.iter().all(|x| {
+                        self.known_peer(x.peer)
+                            .is_some_and(|q| self.sections.positions.contains_key(&(q, x.counter)))
+                    })
+            }
+            _ => false,
+        };
         let left = match skip {
             0 => first,
             _ => Some(Id::new(id.peer, id.counter - 1)),
@@ -1065,16 +1279,9 @@ impl Doc {
                 }
             }
         }
-        let total = self.rope.total().elems;
-        let left_idx: i64 = match left {
-            None => -1,
-            Some(l) => self.elem_index_id(l).map_or(-1, |x| x as i64),
-        };
-        let right_idx: u64 = match right {
-            None => total,
-            Some(r) => self.elem_index_id(r).unwrap_or(total),
-        };
-        if left_idx >= right_idx as i64 {
+        let left_lp: Option<LPos> = left.and_then(|l| self.lp_of(l));
+        let right_lp: LPos = right.map_or(LEND, |r| self.lp_of(r).unwrap_or(LEND));
+        if left_lp >= Some(right_lp) {
             return;
         }
         // Origins no writer of this crate makes (section 8 of DESIGN.md): the
@@ -1084,22 +1291,22 @@ impl Doc {
             let rp = *self.piece(at);
             let rk = right.map_or(0, |r| r.counter - rp.counter);
             let ol = if rk > 0 {
-                right_idx as i64 - 1
+                Some((right_lp.0, right_lp.1 - 1))
             } else {
-                self.origin_left_index(&rp)
+                self.origin_left_lp(&rp)
             };
-            if ol > left_idx && (ol as u64) < right_idx {
+            if ol > left_lp && ol < Some(right_lp) {
                 return;
             }
         }
         if let Some(at) = locs[0] {
             let lp = *self.piece(at);
-            let or = self.origin_right_index(&lp, total);
-            if (or as i64) > left_idx && or < right_idx {
+            let or = self.origin_right_lp(&lp);
+            if Some(or) > left_lp && or < right_lp {
                 return;
             }
         }
-        let dest = self.scan(left_idx, right_idx, (left, right), id);
+        let dest = self.scan(left_lp, right_lp, (left, right), id);
         let explicit = self.intern_mset(marks);
         let parts = self.arriving_overlay(rec, id.counter, &seen, left, rv);
         let overlay = parts[0].1;
@@ -1109,7 +1316,8 @@ impl Doc {
             counter: id.counter,
             len: n as u32,
             rec,
-            byte_start,
+            // (A head's piece is marked there: an embed has no text.)
+            byte_start: if head { crate::rope::HEAD } else { byte_start },
             bytes,
             utf16,
             embed,
@@ -1124,7 +1332,7 @@ impl Doc {
         // between and their states agree.
         let joined = skip > 0
             && parts.len() == 1
-            && dest == (left_idx + 1) as u64
+            && dest == self.lp_after(left_lp)
             && locs[0].is_some_and(|at| {
                 let l = *self.piece(at);
                 let joins = l.rec == rec
@@ -1173,7 +1381,10 @@ impl Doc {
             }
             return;
         }
-        let at = self.insert_at_index(dest, piece);
+        let at = self.insert_at_lp(dest, piece);
+        if head {
+            self.head_made((p, id.counter));
+        }
         if skip == 0 {
             self.add_deps(left, rv, rec);
         }
@@ -1210,6 +1421,39 @@ impl Doc {
                 c = self.piece(at).end();
             }
         }
+    }
+
+    /// A move: its positions in its gap's list and its choices of its heads' keys, or nothing
+    /// when it is without effect (FORMAT.md, version 3: a head that is no head, a gap that is
+    /// no head, positions that do not exist, keys past the depth, origins without effect).
+    fn integrate_move(&mut self, rec: u32) {
+        let op = self.log.get(rec);
+        let Body::Move {
+            heads, prefix, gap, ..
+        } = &op.body
+        else {
+            return;
+        };
+        let is_pos = |d: &Doc, x: &Id| {
+            d.known_peer(x.peer)
+                .is_some_and(|q| d.sections.positions.contains_key(&(q, x.counter)))
+        };
+        let heads_ok = heads.iter().all(|h| {
+            self.known_peer(h.peer)
+                .is_some_and(|q| self.is_head_ref((q, h.counter)))
+        });
+        let deep = prefix.len() + 2 > crate::sections::MAX_KEY;
+        if !heads_ok || deep || !prefix.iter().all(|x| is_pos(self, x)) {
+            return;
+        }
+        let Some(g) = self.gap_of(*gap) else {
+            return;
+        };
+        if !self.place_positions(g, rec) {
+            return;
+        }
+        self.sections.moved.insert(rec);
+        self.integrate_reg(rec);
     }
 
     /// The mark operations that cover an arriving insertion (the elements of

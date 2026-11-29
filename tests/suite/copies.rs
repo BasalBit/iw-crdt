@@ -497,15 +497,15 @@ fn copies_taken_back_and_refused() {
     assert_eq!(a.text(), "one\u{fffc}two");
 }
 
-/// Copies travel in format version 2, and a reader of this crate still reads version 1 (an
-/// update without copies, as 0.1.0 before copies wrote it).
+/// Copies travel in format version 2 (and 3, which this crate writes), and a reader of this
+/// crate still reads version 1 (an update without copies, as 0.1.0 before copies wrote it).
 #[test]
 fn copies_on_the_wire() {
     let [mut a, mut b, _] = start([1, 2, 3]);
     let v = a.version();
     type_at(&mut a, 3, "XY");
     let u = a.export_since(&v);
-    assert_eq!(&u[..5], b"RTCU\x02");
+    assert_eq!(&u[..5], b"RTCU\x03");
     // The same update as version 1 (no copies in it): the version byte is all that differs.
     let mut v1 = u.clone();
     v1[4] = 1;
@@ -513,11 +513,22 @@ fn copies_on_the_wire() {
     assert_eq!(b.text(), a.text());
     move_range(&mut b, 0..5, 9);
     let ub = b.export_since(&a.version());
-    // The same with version 1: refused (an insertion with copies is version 2's).
+    // The same with version 1: refused (an insertion with copies is version 2's); with
+    // version 2 read as written (no head and no move in it).
     let mut ub1 = ub.clone();
     ub1[4] = 1;
     assert!(a.import(&ub1).is_err());
+    let mut ub2 = ub.clone();
+    ub2[4] = 2;
+    let mut a2 = Doc::from_snapshot(
+        PeerId::new(9).unwrap(),
+        DocOptions::default(),
+        &a.snapshot(),
+    )
+    .unwrap();
+    a2.import(&ub2).unwrap();
     a.import(&ub).unwrap();
+    assert_eq!(a2.text(), a.text());
     assert_eq!(a.text(), b.text());
     a.check_copies_naively().unwrap();
 }

@@ -24,8 +24,8 @@ The first version.
 - **Cursors** (`Cursor`, `Assoc`) that survive other people's edits, and **changes**
   (`take_changes`, `ChangeSet`, `Change`): what transactions, undos and imports did, as a
   sequential delta for an editor to apply.
-- **The wire format**, version 1 (FORMAT.md): updates (`RTCU`), snapshots (`RTCS`), version
-  vectors and cursors.
+- **The wire format** (FORMAT.md; version 3 since sections, below): updates (`RTCU`), snapshots
+  (`RTCS`), version vectors and cursors.
 - No dependency; `#![forbid(unsafe_code)]`; edition 2024, `rust-version` 1.88.
 
 Changed before the release (2026-11-26):
@@ -74,6 +74,78 @@ Changed before the release (2026-11-26):
 - `Doc::can_undo` answers false where no step is kept (`UndoLimits { steps: 0 }`): it answered true
   for an open group with an effect, which the undo then dropped. `Doc::map_writers`: the peers that
   wrote an entry of a named map.
+
+Sections and moves (2026-11-27; **format version 3**):
+
+- **A section moves as itself.** `Transaction::insert_head` inserts an embed as the head of a
+  section (the head and the elements after it in the list up to the next head, whatever their
+  states); `Transaction::move_sections(heads, Destination)` shows sections at another place, one
+  operation and one step of undo, writing nothing but their keys. The order shown is the first
+  section (before every head), then the sections by their keys; a key is positions (an element of
+  a list of its own per gap, ordered as the text is) and the section's head, the value of the
+  head's place register, under the rule of every register (a move's choices, an undo's backs).
+  An undone head that was cut from a section's text (its insertion's `right` is no head, or its
+  `rv` is a character) shows a key derived from the section it was cut from (the one that holds
+  its `left`, or the last section cut from that one's text since, before it in the list); one
+  that cut nothing keeps its own. Nothing is copied:
+  two concurrent moves leave a section at one place, text typed into it meanwhile goes with it,
+  and an undo of a move another moved on changes nothing. Keys have at most 64 components (a
+  constant of the format).
+- **A redo of a deletion repeats its step** (`DocOptions::redo_deletion`, `RedoDeletion::Repeat`,
+  the default; `Doc::set_redo_deletion`): it deletes again everything the step deleted, also text
+  another replica had deleted too and brought back since its undo. `RedoDeletion::LeaveRestored`
+  is the rule before (that text stays).
+- **Format version 3**: tags 12 (`Head`), 13 (`Move`, one counter a section), 14 (`KeyBack`);
+  versions 1 and 2 are still read (no heads: one section), and one of them that holds tags 12 to
+  14 is refused.
+- `Change::Move { from, len, to, head }` for every section the order shown moves (a move, its undo
+  or redo, an import of one); `Destination`; `Doc::is_head`, `section_of`, `next_section`,
+  `sections`; `Error::NotAHead`; `LimitKind::KeyDepth`.
+- The rope holds the order shown (no position is translated); the list's order is kept by section
+  labels once a section leaves its place, for the scan of insertions. A piece stays 48 bytes.
+
+Fixed after attacks on sections and moves (2026-11-27; the format is unchanged):
+
+- **A move holds memory in proportion to its bytes.** A move of `k` sections with a prefix of `m`
+  positions kept, for each section, a copy of its key: `k * m` ids from `k + m` references, made when
+  the update was read and before the depth was looked at (a crafted move of 6,000 heads and a prefix of
+  6,000, 30 KB, took about 600 MB). A move's choices keep no value now (each is told by its position),
+  and the keys of its sections share its prefix: `k + m` ids, whether it waits, has no effect or has.
+- **An aborted transaction that split a section and moved the new one** left the second half of the
+  split where the move put it, in another section's text (the replica showed what its snapshot did not).
+  A head is taken back once its section is where its key sorts again.
+- **A new head no longer places every undone split again.** Past 32 undone splits in a document every
+  Enter checked the whole order (a document of 10,000 sections with 1,000 undone splits: a split 20 ms in a
+  debug build, 0.15 ms now): the undone heads are noted under the section that holds their `left`, and
+  only those a change can reach are looked at.
+- A gap's list of positions is no longer copied at every move into it.
+
+Writing after an element (2026-11-28; the format is unchanged):
+
+- **Two heads made at one place at the same time**: the one the list orders second cut the
+  text of the first (what was typed after the first), but the undone splits whose `left` was in
+  that text were still noted under the section that holds the second's `left`, so their keys
+  could stay stale (`check_invariants` refused it; found by the property test once it wrote
+  heads right after any element). The section a new head cut is the one of the element before
+  it in the list.
+
+- **`Transaction::insert_after`, `insert_head_after` and `insert_embed_after`** insert right after
+  any element of the list, whatever its state (visible, deleted, its insertion undone), or at the
+  start of the list (`None`): origins every replica already integrates, so no operation is new
+  (FORMAT.md, "What a writer does", one sentence). Written at the start of a section whose head is
+  deleted, the text stays in that section and moves with it. `Error::UnknownElement` for an id that
+  is no element.
+- **`Placement::inserted`**: whether an element's insertion is in force (`visible` is that and no
+  deletion in force). **`Doc::section_end`**: the last element of a section's run in the list.
+  **`Doc::derived_from`**: whether an undone head shows a key derived from the section it was cut
+  from, and which. **`Doc::field_source`** (who chose a field of an embed, as `map_source` for a
+  map) and **`Doc::embeds_with_field`** (the embeds whose field of a name was written).
+  **`Doc::plain_embeds`**: how many embeds that are no heads the list holds, whatever their state
+  (deleted, their insertion undone), counted in the op log, so O(1) and the same on every replica
+  that has the operations (a reader that treats a document of plain embeds otherwise than one of
+  heads decides the same way everywhere, whenever it reads).
+- README, Limits: two concurrent moves that name different sets of sections for what one user sees
+  as one unit can leave those sections at two places (nothing is lost or duplicated).
 
 Made ready for a repository of its own (2026-11-27; no change of behaviour):
 

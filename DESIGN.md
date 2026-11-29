@@ -19,6 +19,9 @@ A replica holds a **set of operations** and the document is a function of that s
 | `Mark` | | this key has this value over these elements, and reaches so far |
 | `Field`, `MapSet` | | this register has this value |
 | `Undo` | | these operations of mine are off, or on again |
+| `Head` | 1 | an embed that is the head of a section, with the positions of its first key |
+| `Move` | k positions | these k sections are shown at this place: a choice of each one's key |
+| `KeyBack` | | what an undo or a redo shows of a section's key |
 
 Every operation has an id, (peer, counter), and a Lamport time; (Lamport time, peer, counter) is its
 stamp. An insertion of n characters takes n counters, so an element's id is its operation's.
@@ -122,9 +125,12 @@ an operation is the largest anybody heard of, so it converges. Nothing of anothe
 group's text was cut, and text a step deleted comes back as the same elements, once.
 
 A redo raises the counts again, for insertions, marks and choices. **A deletion is not turned on again** but made
-anew: it would take away what another replica, which had deleted it too, brought back meanwhile. The new one
-names what its undo brought back (or would have, had its writer's own undo not hidden it), and what of the old one's is
-not visible at that moment: that shows nothing now, and keeps it hidden when what hides it now is taken back. Imports
+anew, by what `DocOptions::redo_deletion` chooses (the redo alone reads it: the new deletion names its elements, so
+replicas with different choices converge). `RedoDeletion::Repeat` (the default) repeats the step: the new one names
+everything the old one did, also what another replica, which had deleted it too, brought back meanwhile, and what is
+hidden now stays hidden when what hides it is taken back. `RedoDeletion::LeaveRestored` names what its undo brought back
+(or would have, had its writer's own undo not hidden it), and what of the old one's is not visible at that moment: what
+another replica brought back meanwhile stays. Imports
 touch neither stack and never end a group; a local edit clears what can be redone.
 
 **An undo can keep some of its step in force** (`Doc::undo_keeping`): the entries of named maps the caller names are
@@ -136,10 +142,90 @@ oldest step goes, the newest is kept whatever it holds, and an undo past what is
 did by counters (the operations themselves are in the log for good): a word typed is one entry, about 56 bytes with its
 place in the stack; a register it wrote is about 200 bytes, boxed, with what that showed before.
 
+## Sections and moves
+
+An editor that keeps its document as one sequence with a marker before every paragraph wants to move a paragraph as
+itself: what somebody types into it while another moves it goes with it, two people who move it at once leave it at
+one place, an undo of the move puts it back, and nothing is copied. So **a move moves a section**, and a section is a
+head and the elements after it in the list up to the next head.
+
+- **Heads.** An embed may be inserted as a head (`Transaction::insert_head`); it is an embed in every other respect.
+  Every head delimits its section whatever its state (visible, deleted, its insertion undone), so sections change only
+  when a head is integrated, and every element is in exactly one section. The elements before every head are the
+  first section, shown first, which no move takes.
+- **Keys.** The document shows the first section, then the sections in the order of their keys, each in the list's
+  order. A key is a few **positions** then the section's own head; positions are elements of a list of their own per
+  gap (a head, or the end of the list), ordered by the same rule as the text (FugueMax), made only by moves, never
+  shown. A position of gap `g` compares as `g`'s place in the list, then before `g` itself, then by its place in
+  `g`'s list; a head as its own place. So a key never refers to where another section is shown: there is no tree,
+  and no cycle can be written (Kleppmann, Mulligan, Gomes and Beresford's tree rule is not needed).
+- **The place register.** The key of a section is the value of its head's place register, with the rule of every
+  register: a `Move` writes a choice for each section it names (all with the `Move`'s stamp, so two moves of the same
+  sections win or lose them together), an undo withdraws them and writes a `KeyBack` where its rule says (`put_back`,
+  `redo_shows`), so an undo of a move that somebody else moved on, or that a concurrent move overrode, changes
+  nothing, and one that is in force takes the section back to another's choice that stands, else to where it was.
+- **A new head** takes the positions of the key of the section it is made in: it is shown right after the part it is
+  cut from wherever that is, and two people who split one paragraph at once get the same prefix, ordered by the list.
+  A document nobody moved anything in has keys of one component, and the order shown is the list's.
+- **An undone head** (its maker's undo of making it) that was cut from a section's text (inserted right before an
+  element that is no head, its `right`, or right before a character its writer saw, its `rv`: its section took that
+  text and the rest of the run) shows, while no other's choice of its key stands, a key **derived** from the section
+  it was cut from: the one that holds its `left`, or the last section cut since from that one's text that stands
+  before it in the list. The second half of an undone split goes with the text before it wherever that is shown and
+  moves with it, also past sections put between the two halves in the list since (somebody's new section at the end
+  of the first half, moved away or undone too, takes nothing with it), and with the later of two blocks when that text
+  was split again before it (a split of "abxy|cd" undone, "abx|ycd" split since: "cd" stays with "ycd" when "abx"
+  moves); another's move of it always wins; a redo shows its own key again. A head made right before another head
+  that its writer saw shown (a section added at the end of another, after an empty or void one) cut nothing, and keeps
+  its own key: what others wrote in it stays at its place, not after a section that moved away; one made right before
+  an undone or deleted head, where its writer saw that head's text, cut that text. Nothing is written at the undo or
+  the redo (a key written then, a stamped choice, would override another's concurrent move, and stay where the first
+  half was when the first half's move was undone).
+- **The move rule** (`Doc::plan_move`): to show sections before the section of `to` (or at the end), take `beta` its
+  key and `alpha` the key of the section shown last before it among the rest; at the first component where they
+  differ, put new positions right before `beta`'s (when it is a position) or after the last position of its gap (when
+  it is a head); each moved section gets `beta`'s components before that one, its position and its head. Then
+  `alpha < key < beta` for ever, whatever arrives later, because the components compare by places that never change.
+  A key grows by one component per move into the run of sections split from one moved section; keys of more than 64
+  components are refused by writers and without effect for readers (a constant of the format, so that no setting of a
+  replica decides what an operation does).
+- **What goes with a section**: everything that is, now or later, between its head and the next head: text typed into
+  it at the same time, its tombstones (what an undo or a redo brings back comes back in it, between its neighbours), a
+  style made on it at the same time (a mark names elements), embeds that are no heads. What does not: a section cut
+  from it by somebody who had not seen the move stays where they saw it (its key is the old one's); the text of a
+  section whose head was deleted at the same time (a join) shows with what is shown before the section; text typed at
+  the end of a section at the same moment as a head inserted there may land in the new section (the list's tie).
+- **Writing after an element** (`Transaction::insert_after`, `insert_head_after`, `insert_embed_after`): an insertion
+  right after any element of the list, whatever its state (visible, deleted, its insertion undone), or at the start of
+  the list. It is a choice of origins a writer can always make (`left` that element, `right` the element after it in
+  the list, `rv` the first visible element after the place), integrated as an insertion whose `left` was deleted
+  meanwhile is, so no operation and no reader is new. It is for writing at the start of a section whose head is
+  deleted: what is written stays in that section and moves with it, where an insertion at the visible place would go
+  right after the visible element before it, into another section. A head made so right after a deleted head takes its
+  whole run; one made after a section's last element (`Doc::section_end`) takes nothing of it. Two reads go with it:
+  `Placement::inserted` (whether an element's insertion is in force) and `Doc::derived_from` (whether an undone head
+  shows a key derived from the section it was cut from, and which).
+- **Undo** is the registers': a step that moved and moved back has a net effect by the register (its key's value
+  differs) unless an editor decides by content (`join_group`); a place register counts while any element of its
+  section is visible; reading without the open group shows the sections where they would be without it.
+- **Changes**: `Change::Move { from, len, to, head }` for every section the order shown moves (a move, its undo or
+  redo, an import of one, a section whose key changed with what it follows), or a `Reset` when many move at once.
+
+**Why it converges.** The list and each gap's list are each a function of their insertions (FugueMax, as for text).
+Which elements are heads is in their operations, and every head delimits, so each section's run is a function of the
+list and the heads. A key is the value of a register, a function of the set by the register rule, or the initial or
+derived key, a function of the list, the undo counts and the key of the section it was cut from (the section that
+holds its head's `left`, or one cut from that section's text since; either comes before it in the list, and the
+chain ends at the first section). Components compare by places in lists whose relative orders never change, so the order
+of keys, and with it the order shown, is a function of the set of operations; nothing in it asks in which order
+operations arrived. An operation waits for every id it names (`pending.rs`), so every key's components exist where it
+is compared; one whose components are not what they must be has no effect, the same everywhere.
+
 ## Copies
 
-An editor that moves a paragraph does it here as a deletion and an insertion: the moved text is new elements with
-the same characters. Left at that, an undo of the typing would not reach the moved text (A types a word, B moves the
+Copies are the move of a document made before sections, or of a range of text that is no section (a section is the
+unit of a true move). An editor that moves text by copies does it as a deletion and an insertion: the moved text is
+new elements with the same characters. Left at that, an undo of the typing would not reach the moved text (A types a word, B moves the
 paragraph, A undoes: the word stays, in B's copy), and its redo would not bring it back there. So **an insertion may
 say which elements it copies** (`Transaction::insert_copy`, `insert_embed_copy`): its elements, in order, are copies of
 those, run by run (`copies` of a `Text` or an `Embed`, FORMAT.md).
@@ -191,11 +277,35 @@ visits the copies made of it.
 - **The log** (`oplog.rs`): every operation in the order it was integrated (a causal order), in chunks of 512
   sealed behind an `Arc`, with each peer's operations by counter. A job (a snapshot, an export) takes `Arc`s under
   the caller's lock and encodes on any thread. **Typing that goes on is one operation**, also across others' operations, at
-  its writer and wherever it arrives a keystroke at a time, as long as no mark came between.
+  its writer and wherever it arrives a keystroke at a time, as long as no mark came between. It counts the
+  insertions of embeds that are no heads (`Doc::plain_embeds`: up when one is integrated, down only when a
+  transaction is taken back), so whether a document holds one, in whatever state, is read in O(1).
 - **The sequence** (`rope.rs`): pieces (runs of elements of one operation with one state) in leaves of up to 64, the leaves in
-  order under a Fenwick tree over five measures (elements, visible UTF-8 bytes, UTF-16 units, characters, embeds). A
-  position in any unit, an element's place and an embed's rank are each found in O(log n); a piece holds at most 4,096
-  elements. An id is found by a map per peer from a piece's first counter to its leaf.
+  **the order shown** under a Fenwick tree over six measures (elements, visible UTF-8 bytes, UTF-16 units, characters,
+  embeds, and heads whatever their state). A position in any unit, an element's place, an embed's rank and the section
+  an element is in are each found in O(log n); a piece holds at most 4,096 elements (and stays 48 bytes: a head's
+  piece is marked in its `byte_start`, which an embed has no use for). An id is found by a map per peer from a piece's
+  first counter to its leaf.
+- **Sections** (`sections.rs`): since the rope holds the order shown, every position the crate takes and gives needs no
+  translation. The list's own order is needed only where the scan of an insertion compares its origins: while no section
+  has left its place in the list the rope is the list; when one first does, every section gets an order-maintenance
+  label in the list's order (`ListOrder`), and a place in the list is a section's label and an element's offset in its
+  section. Each gap's positions are a small list with their indices; the key of every head that has positions is kept
+  (`Sections::keys`), recomputed at every settle for the sections whose keys may have changed (a write of their place
+  registers, an undo that turns a choice, a back or a head's insertion, a new head, an aborted transaction), with the
+  undone heads cut from text whose keys may be derived from one of them, and so on (`Sections::off_cut`, the heads
+  that are off and were cut from text, kept for good: each is noted under the section that holds its `left`,
+  `off_cut_by_left`, where its way back starts, so the closure looks at the undone heads noted under a changed section
+  and under the sections it was cut from, and a new head at those noted under the section it cuts and its way back,
+  never at every undone head of the document; 1,000 undone splits in a document of 10,000 sections: a split 0.15 ms
+  in a debug build, it was 20 ms). A key's positions are a run kept once and shared (`KeyPrefix`: a `Head`'s, a
+  `Move`'s or the key of the section a derived key comes from, and for a move's choice the position after it), and a
+  move's choices keep no value (each is told by its position, `op::position_value`): a move of `k` sections with a
+  prefix of `m` positions holds `k + m` ids, whatever is crafted. A section that is not where its key sorts is cut
+  out of the rope and put in by a binary search over the sections by key (O(log S) comparisons of O(depth) each),
+  so a move costs its sections' pieces and a few searches, not a pass over the document; past 32 sections at once
+  (a snapshot loaded) the whole order is checked and made anew. `check_invariants` computes every key from the
+  registers and the list again and holds the order shown against it.
 - **Undo counts** are ranges per peer. **Deletions** are a count a piece. An import notes both and settles
   them once at its end (`Doc::settle`): nothing of an integration reads visibility, so an import costs its
   operations and one pass over what they name, however often.
@@ -204,6 +314,9 @@ visits the copies made of it.
 - **Changes** (`changes.rs`) are a sequential delta, one set a transaction, undo, redo or import; past
   `Limits::max_change_bytes` one `Reset` stands for them.
 - **A transaction** (`txn.rs`) notes what it makes and can take it all back, last first: nothing of it was exported.
+  Before a head it made is taken out, its section is put back where its key sorts then (a move of it later in the
+  transaction was taken back already, and the rope may still show it at the move's place): the text after the head
+  is then the text of the section it was cut from, and goes with it.
 
 ## Hostile input
 
@@ -222,16 +335,17 @@ operation among replicas with different rules, delivered in random order and in 
 transactions and reloads; cases of undo; the decoder on mutated input. `tests/adversarial.rs`: cases written
 to break the promises, crafted operations among honest ones (`crafted_...`), memory and time of small updates.
 `tests/undo_bounds_and_crossings.rs`: undo at its edges (the bounded history, crossing undos of three replicas in
-every order, one operation an id). `tests/moves_converge.rs`: random sessions with moves, undo and redo in force at
-the end, and what an undo of typing reaches. `Doc::check_invariants` recounts what the structures cache.
+every order, one operation an id). `tests/moves_converge.rs`: random sessions with moves by copies, undo and redo in
+force at the end, and what an undo of typing reaches. `tests/sections.rs`: sections and moves, case by case (two
+moves at once, typing, splits and joins with a move, undos of moves by the register rule, what an undo brings back in a
+moved section, a style at the same time as a move, a section moved while its maker undoes making it, the depth, the
+first section, changes and cursors, crafted operations) in both peer orders, and random sessions of every operation
+with moves of one to three sections, delivered in random orders and reloaded, each step checked against the
+invariants and the change sets applied to a mirror. `Doc::check_invariants` recounts what the structures cache.
 
 ## Not in it
 
-Trimming history, nested types, Yjs's or Automerge's wire, authentication, loading a document in parts. **A move** is a
-deletion and an insertion of copies (above): text typed into a paragraph while another replica moves it stays at the old
-place, two replicas that move one paragraph at once make two copies of it, and an undo of a move brings the old text back
-where it was also when another moved the copy on (then it is there twice). A real one
-would give the moved range an identity and a place that is a register: an embed that owns the elements up to the next, in the
-order as it is here, shown at its register's place. Concurrent moves of one would then have one winner and
-no duplicate; the costs are a sequence that is not one pass over the list any more, rules for cursors and marks across
-its ends, and cycles if ranges nest.
+Trimming history, nested types, Yjs's or Automerge's wire, authentication, loading a document in parts. **A move of a
+range of text inside a section** (a sentence to another paragraph): only whole sections move; a range needs moves of
+arbitrary runs, their overlaps and nesting, and the tree rule for cycles. **A document made before sections**
+(format 1 or 2, no heads) is one section: an editor moves its paragraphs by copies as before, or converts it whole.

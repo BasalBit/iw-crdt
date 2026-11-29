@@ -96,7 +96,17 @@ impl Doc {
                         Body::Text { left, rv, .. } | Body::Embed { left, rv, .. } => (*left, *rv),
                         _ => (None, None),
                     };
+                    let mut held = Vec::new();
+                    if self.is_head_ref((me, first)) {
+                        // Its section back where its key sorts first (a move of it later in the
+                        // transaction, taken back already, may have shown it elsewhere): the
+                        // text after the head is then the text of the section it was cut from,
+                        // where it goes with the head.
+                        self.settle_sections();
+                        held = self.head_gone((me, first));
+                    }
                     self.remove_elements(first, end);
+                    self.left_of_gone(held);
                     self.forget_copies(me, first, end);
                     for id in [left, rv].into_iter().flatten() {
                         if let Some(q) = self.known_peer(id.peer) {
@@ -126,12 +136,17 @@ impl Doc {
                         _ => None,
                     };
                     let is_mark = matches!(op.body, Body::Mark { .. });
+                    let moved = matches!(op.body, Body::Move { .. });
                     if let Some(t) = targets {
                         self.note_deletion(&t, false);
                         self.settle_deletions();
                     }
                     if is_mark {
                         self.remove_last_mark(first);
+                    }
+                    if moved && self.sections.moved.remove(&rec) {
+                        // (Its choices went with the writes taken back before it.)
+                        self.unplace_positions(rec);
                     }
                     self.log.pop(me);
                     self.vv[me as usize] = first;
@@ -143,6 +158,8 @@ impl Doc {
             }
         }
         self.open_group_back(t.counter);
+        // The sections where their keys now sort.
+        self.settle_sections();
         if !t.redo.is_empty() {
             self.undo.redo = t.redo;
         }
@@ -262,6 +279,125 @@ impl Transaction<'_> {
             .local_insert(pos, NewContent::Embed(f), marks, no_copies())?;
         self.ops += 1;
         Ok(id)
+    }
+
+    /// Inserts one embedded object with its fields at `pos` as the **head of a section**; returns
+    /// its id. The section is the head and the elements after it in the list up to the next head
+    /// (whatever their states), and is shown right after the part of the section it is made in
+    /// (its key takes that section's positions). A section is moved by
+    /// [`move_sections`](Transaction::move_sections); what is typed into it, deleted, undone or
+    /// styled in it goes where it goes. A head is an embed in every other respect.
+    pub fn insert_head(
+        &mut self,
+        pos: usize,
+        fields: &[(&str, Value)],
+        marks: InsertMarks<'_>,
+    ) -> Result<Id, Error> {
+        let f = normalize_pairs(
+            fields
+                .iter()
+                .map(|(k, v)| (std::sync::Arc::from(*k), v.clone()))
+                .collect(),
+            false,
+        );
+        let id = self
+            .doc
+            .local_insert(pos, NewContent::Head(f), marks, no_copies())?;
+        self.ops += 1;
+        Ok(id)
+    }
+
+    /// Inserts text right after element `after` in the list, whatever its state (visible,
+    /// deleted, its insertion undone); `None`: at the start of the list. What is written there is
+    /// in the section of `after` (right after it, before the tombstones that follow it) and is
+    /// shown where that section is shown: to write at the start of a section whose head is
+    /// deleted, so that what is written stays in that section and moves with it. Its origins are
+    /// `after`, the element after it in the list and the first visible element after the place
+    /// (FORMAT.md, "What a writer does"); the marks are read as [`insert`](Transaction::insert)
+    /// reads them, from the visible elements around the place. An empty text does nothing.
+    /// `Error::UnknownElement` for an id that is no element here.
+    pub fn insert_after(
+        &mut self,
+        after: Option<Id>,
+        text: &str,
+        marks: InsertMarks<'_>,
+    ) -> Result<(), Error> {
+        if let Some(a) = after
+            && self.doc.locate_id(a).is_none()
+        {
+            return Err(Error::UnknownElement(a));
+        }
+        if text.is_empty() {
+            return Ok(());
+        }
+        self.doc
+            .local_insert_after(after, NewContent::Text(text), marks)?;
+        self.ops += 1;
+        Ok(())
+    }
+
+    /// Inserts one embedded object with its fields right after element `after` in the list
+    /// (see [`insert_after`](Transaction::insert_after)); returns its id.
+    pub fn insert_embed_after(
+        &mut self,
+        after: Option<Id>,
+        fields: &[(&str, Value)],
+        marks: InsertMarks<'_>,
+    ) -> Result<Id, Error> {
+        let f = normalize_pairs(
+            fields
+                .iter()
+                .map(|(k, v)| (std::sync::Arc::from(*k), v.clone()))
+                .collect(),
+            false,
+        );
+        let id = self
+            .doc
+            .local_insert_after(after, NewContent::Embed(f), marks)?;
+        self.ops += 1;
+        Ok(id)
+    }
+
+    /// Inserts the head of a section right after element `after` in the list (see
+    /// [`insert_after`](Transaction::insert_after) and [`insert_head`](Transaction::insert_head));
+    /// returns its id. Its section takes the elements after it in the list up to the next head:
+    /// made right after a deleted head, it takes that head's whole run.
+    pub fn insert_head_after(
+        &mut self,
+        after: Option<Id>,
+        fields: &[(&str, Value)],
+        marks: InsertMarks<'_>,
+    ) -> Result<Id, Error> {
+        let f = normalize_pairs(
+            fields
+                .iter()
+                .map(|(k, v)| (std::sync::Arc::from(*k), v.clone()))
+                .collect(),
+            false,
+        );
+        let id = self
+            .doc
+            .local_insert_after(after, NewContent::Head(f), marks)?;
+        self.ops += 1;
+        Ok(id)
+    }
+
+    /// Shows the sections of `heads`, in that order, right before the section of the head `to`
+    /// names (or after every section): one operation, one step of undo, which writes the key of
+    /// each section and nothing else. Nothing is copied: what is typed into a section while it
+    /// moves goes with it, two people who move one section at once leave it at one place (the
+    /// later move's), and an undo of the move takes it back by the rule of every register
+    /// (DESIGN.md, "Sections and moves"). `Error::NotAHead` for an element that is no head, a
+    /// head named twice or `to` among `heads`; `Error::Limit(LimitKind::KeyDepth)` past the
+    /// format's depth (a move into the run of sections split from one moved section, nested
+    /// sixty times). No head: nothing is done.
+    pub fn move_sections(&mut self, heads: &[Id], to: crate::Destination) -> Result<(), Error> {
+        if heads.is_empty() {
+            return Ok(());
+        }
+        self.doc.local_move(heads, to)?;
+        self.ops += 1;
+        Ok(())
     }
 
     /// Inserts one embedded object at `pos` as a copy of the element `of` (see

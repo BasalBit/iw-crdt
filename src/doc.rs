@@ -15,7 +15,7 @@ use crate::registers::{Reg, RegKey, Shown};
 use crate::rope::{M, Piece, Rope, Sums};
 use crate::sets::{LEAF, Sets};
 use crate::txn::Txn;
-use crate::undo::{UndoLimits, UndoState};
+use crate::undo::{RedoDeletion, UndoLimits, UndoState};
 use crate::value::{Expand, MarkRules, Reach, Unit, Value};
 
 /// How a document is set up. Kept by the replica, never in the document.
@@ -34,6 +34,10 @@ pub struct DocOptions {
     /// How much undo history is kept (1,000 steps and about 32 MiB by default,
     /// the oldest going first).
     pub undo: UndoLimits,
+    /// What a redo of a step that deleted deletes again (by default the step repeated:
+    /// everything it deleted). Only this replica's redos read it: the deletion a redo makes
+    /// names its elements, so replicas with different choices converge.
+    pub redo_deletion: RedoDeletion,
 }
 
 impl Default for DocOptions {
@@ -44,6 +48,7 @@ impl Default for DocOptions {
             limits: Limits::default(),
             record_changes: true,
             undo: UndoLimits::default(),
+            redo_deletion: RedoDeletion::default(),
         }
     }
 }
@@ -86,6 +91,9 @@ pub struct Placement {
     pub pos: usize,
     /// Whether it is visible.
     pub visible: bool,
+    /// Whether its insertion is in force (its making not undone, nor that of what it copies):
+    /// `visible` is this and no deletion in force.
+    pub inserted: bool,
 }
 
 /// A value chosen for an entry of a named map ([`Doc::map_choices`]).
@@ -178,6 +186,10 @@ pub struct Doc {
     pub(crate) fields: BTreeMap<(u32, u64, Arc<str>), Reg>,
     /// Entries of the named maps: (map, key).
     pub(crate) maps: BTreeMap<(Arc<str>, Arc<str>), Reg>,
+    /// The place registers of heads (the keys of their sections), by (peer index, counter).
+    pub(crate) places: BTreeMap<(u32, u64), Reg>,
+    /// Sections, keys, positions (`sections.rs`).
+    pub(crate) sections: crate::sections::Sections,
     /// Copies (`copies.rs`): a run of elements that are copies, (peer index, first counter),
     /// to its length and the first of the roots it stands for (peer index, counter).
     pub(crate) copied: BTreeMap<(u32, u64), crate::copies::Run>,
@@ -259,6 +271,8 @@ impl Doc {
             deps: BTreeSet::new(),
             fields: BTreeMap::new(),
             maps: BTreeMap::new(),
+            places: BTreeMap::new(),
+            sections: crate::sections::Sections::default(),
             copied: BTreeMap::new(),
             copies: BTreeMap::new(),
             copy_reach: HashMap::new(),
@@ -297,6 +311,13 @@ impl Doc {
     /// The options it was made with.
     pub fn options(&self) -> &DocOptions {
         &self.opts
+    }
+
+    /// Sets what this replica's later redos of deletions delete again
+    /// ([`DocOptions::redo_deletion`]; a redo's deletion names its elements, so replicas with
+    /// different choices converge).
+    pub fn set_redo_deletion(&mut self, how: RedoDeletion) {
+        self.opts.redo_deletion = how;
     }
 
     pub(crate) fn peer_idx(&mut self, p: PeerId) -> u32 {
@@ -376,17 +397,6 @@ impl Doc {
         s
     }
 
-    /// The index of element `(p, c)` in the whole list, tombstones counted.
-    pub(crate) fn elem_index(&self, p: u32, c: u64) -> Option<u64> {
-        let at = self.locate(p, c)?;
-        let piece = *self.piece(at);
-        Some(self.before_piece(at).elems + (c - piece.counter))
-    }
-
-    pub(crate) fn elem_index_id(&self, id: Id) -> Option<u64> {
-        self.elem_index(self.known_peer(id.peer)?, id.counter)
-    }
-
     /// The element at list index `i` (tombstones counted): its piece and its
     /// offset in it.
     pub(crate) fn at_index(&self, i: u64) -> Option<((u32, usize), u32)> {
@@ -415,11 +425,12 @@ impl Doc {
                 M::Utf8 => p.bytes as u64,
                 M::Utf16 => p.utf16 as u64,
                 M::Embeds => p.embed as u64,
+                M::Heads => p.head() as u64,
             };
         }
         match m {
             M::Elems | M::Chars => k as u64,
-            M::Embeds => 0,
+            M::Embeds | M::Heads => 0,
             M::Utf8 | M::Utf16 => {
                 if p.bytes == p.len {
                     return k as u64;
@@ -1013,12 +1024,22 @@ impl Doc {
         Some(Placement {
             pos: (before + within) as usize,
             visible: p.visible(),
+            inserted: p.ins_on && p.src_on,
         })
     }
 
     /// Whether an element is an embedded object (`None`: not an element here).
     pub fn is_embed(&self, elem: Id) -> Option<bool> {
         Some(self.piece(self.locate_id(elem)?).embed)
+    }
+
+    /// How many embeds that are no heads of sections the list holds, whatever their state now
+    /// (deleted, their insertion undone): a function of the operations integrated, the same on
+    /// every replica that has them, and it never goes down (an element stays in the list).
+    /// Every embed inserted with `insert_head` and its kin is a head, every other one is plain.
+    /// O(1).
+    pub fn plain_embeds(&self) -> u64 {
+        self.log.plain_embeds()
     }
 
     /// Visible embeds.
@@ -1095,6 +1116,32 @@ impl Doc {
             key: Arc::from(key),
         };
         self.reg_value(&k, self.reg(&k)).cloned()
+    }
+
+    /// The operation that chose the value of a field of an embed (as
+    /// [`map_source`](Doc::map_source) for an entry of a named map). `None`: nobody's (never
+    /// written, or what it was before any write).
+    pub fn field_source(&self, embed: Id, key: &str) -> Option<Id> {
+        let p = self.known_peer(embed.peer)?;
+        self.reg_state(&RegKey::Field {
+            peer: p,
+            counter: embed.counter,
+            key: Arc::from(key),
+        })
+        .1
+    }
+
+    /// The embeds whose field `key` has been written (whatever it shows now), sorted by id. O(the
+    /// fields written in the document), not O(its embeds): for a field that few embeds get.
+    pub fn embeds_with_field(&self, key: &str) -> Vec<Id> {
+        let mut out: Vec<Id> = self
+            .fields
+            .keys()
+            .filter(|(_, _, k)| &**k == key)
+            .map(|(p, c, _)| Id::new(self.peers[*p as usize], *c))
+            .collect();
+        out.sort_by_key(|id| (id.peer, id.counter));
+        out
     }
 
     /// Every field of an embed, sorted by key.
@@ -1301,7 +1348,7 @@ impl Doc {
             mark_ops: self.marks.len(),
             mark_sets: self.msets.len(),
             overlay_nodes: self.sets.nodes(),
-            registers: self.fields.len() + self.maps.len(),
+            registers: self.fields.len() + self.maps.len() + self.places.len(),
             pending: self.pending.len(),
             undo_steps: self.undo.steps(),
             redo_steps: self.undo.redo.len(),
@@ -1364,6 +1411,7 @@ impl Doc {
             }
         }
         self.check_registers()?;
+        self.check_sections()?;
         self.pending.check(self)?;
         Ok(())
     }

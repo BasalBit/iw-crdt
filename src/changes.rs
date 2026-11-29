@@ -90,6 +90,19 @@ pub enum Change {
         /// The entry.
         key: Arc<str>,
     },
+    /// The `len` visible units at `from` were taken out and put back at `to` (counted without
+    /// them): a section shown at another place (a move, its undo or redo, an import of one, a
+    /// section whose key changed with what it follows). The same elements, marks and fields.
+    Move {
+        /// Where they were.
+        from: usize,
+        /// How many units.
+        len: usize,
+        /// Where they are, in the text without them.
+        to: usize,
+        /// The head of the section they are (visible or not).
+        head: Id,
+    },
     /// Too much changed to keep (`Limits::max_change_bytes`): anything may
     /// have another value, read the whole document again. It stands for every
     /// change not taken yet.

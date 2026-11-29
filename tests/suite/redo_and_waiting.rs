@@ -5,7 +5,7 @@
 
 use iw_crdt::{
     Change, Doc, DocId, DocOptions, Error, Expand, ImportPolicy, InsertMarks, LimitKind, Limits,
-    MarkRules, Origin, PeerId, Unit, Value, VersionVector,
+    MarkRules, Origin, PeerId, RedoDeletion, Unit, Value, VersionVector,
 };
 
 use super::rng::Rng;
@@ -216,7 +216,8 @@ fn an_undo_shows_anothers_choice_its_group_wrote_over() {
 
 /// A redo of a deletion deletes what its undo brought back or only the typist's undo
 /// hid, and what is hidden when it is made; what another replica had deleted too and
-/// brought back meanwhile stays.
+/// brought back meanwhile goes again (the step repeated, `RedoDeletion::Repeat`) or stays
+/// (`RedoDeletion::LeaveRestored`).
 #[test]
 fn what_a_redone_deletion_deletes() {
     for (p, q) in ORDERS {
@@ -264,25 +265,31 @@ fn what_a_redone_deletion_deletes() {
                 }
             }
         }
-        // Brought back by another's undo, and not by its own: it stays.
-        let mut a = new_doc(p);
-        typed(&mut a, 0, "abcdef");
-        a.clear_undo();
-        let mut b = replica(&a, q);
-        a.transact().delete(1..3).unwrap();
-        a.close_group();
-        b.transact().delete(1..3).unwrap();
-        b.close_group();
-        meet(&mut [&mut a, &mut b]);
-        assert!(a.undo().unwrap());
-        meet(&mut [&mut a, &mut b]);
-        assert_eq!(a.text(), "adef");
-        assert!(b.undo().unwrap());
-        meet(&mut [&mut a, &mut b]);
-        assert_eq!(a.text(), "abcdef");
-        assert!(a.redo().unwrap());
-        meet(&mut [&mut a, &mut b]);
-        assert_eq!(a.text(), "abcdef", "B brought it back, not A");
+        // Brought back by another's undo, and not by its own.
+        for (how, want) in [
+            (RedoDeletion::Repeat, "adef"),
+            (RedoDeletion::LeaveRestored, "abcdef"),
+        ] {
+            let mut a = new_doc(p);
+            a.set_redo_deletion(how);
+            typed(&mut a, 0, "abcdef");
+            a.clear_undo();
+            let mut b = replica(&a, q);
+            a.transact().delete(1..3).unwrap();
+            a.close_group();
+            b.transact().delete(1..3).unwrap();
+            b.close_group();
+            meet(&mut [&mut a, &mut b]);
+            assert!(a.undo().unwrap());
+            meet(&mut [&mut a, &mut b]);
+            assert_eq!(a.text(), "adef");
+            assert!(b.undo().unwrap());
+            meet(&mut [&mut a, &mut b]);
+            assert_eq!(a.text(), "abcdef");
+            assert!(a.redo().unwrap());
+            meet(&mut [&mut a, &mut b]);
+            assert_eq!(a.text(), want, "B brought it back ({how:?})");
+        }
     }
 }
 

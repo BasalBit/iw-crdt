@@ -180,7 +180,11 @@ impl Doc {
         };
         let mut units = 0;
         let mut here = at;
-        while let Some(prev) = self.prev_piece(here) {
+        // (Not past the head of its section: what is before it in the rope is another section,
+        // shown there but not before it in the list.)
+        while !self.piece(here).head()
+            && let Some(prev) = self.prev_piece(here)
+        {
             let p = self.piece(prev);
             let whole = (p.peer, p.counter, p.end());
             if !p.visible() {

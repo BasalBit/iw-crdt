@@ -88,6 +88,19 @@ impl Default for UndoLimits {
     }
 }
 
+/// What a redo of a step that deleted deletes again ([`DocOptions::redo_deletion`](crate::DocOptions::redo_deletion)).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RedoDeletion {
+    /// The step repeated: everything its deletions named, also what another replica, which
+    /// had deleted it too, brought back since its undo.
+    #[default]
+    Repeat,
+    /// What its undo brought back (or would have, had its writer's own undo not hidden it),
+    /// and what of the old deletion's is not visible at the redo: what another replica, which
+    /// had deleted it too, brought back since stays.
+    LeaveRestored,
+}
+
 /// About the bytes a group holds (its place in the stack, its own vector and what its
 /// entries hold on the heap; values that are shared are not counted).
 fn group_bytes(g: &[Entry]) -> usize {
@@ -506,12 +519,29 @@ impl Doc {
         for &(c, l) in &ops {
             self.toggle(self.me, c, c + l, false);
         }
+        // The sections whose keys the group wrote, shown where their keys sort without it (and
+        // those of the heads it made, which `toggle` noted).
+        let places: Vec<(u32, u64)> = regs
+            .keys()
+            .filter_map(|k| match k {
+                RegKey::Place { peer, counter } => Some((*peer, *counter)),
+                _ => None,
+            })
+            .collect();
+        for h in &places {
+            self.section_dirty(*h);
+        }
         self.reading = Some(Box::new(regs));
+        self.settle_sections();
         let out = f(self);
         self.reading = None;
         for &(c, l) in &ops {
             self.toggle(self.me, c, c + l, true);
         }
+        for h in &places {
+            self.section_dirty(*h);
+        }
+        self.settle_sections();
         self.recording = was;
         out
     }
@@ -741,13 +771,15 @@ impl Doc {
         }
     }
 
-    /// A new deletion, not part of the open group, of the elements of `named` that
-    /// are not visible and of those of `back` that are. `None` when there is
-    /// nothing to delete.
+    /// A new deletion, not part of the open group: of every element of `named` (a redo that
+    /// repeats its step, [`RedoDeletion::Repeat`]), or of the elements of `named` that are not
+    /// visible and of those of `back` that are ([`RedoDeletion::LeaveRestored`]). `None` when
+    /// there is nothing to delete.
     fn delete_again(&mut self, named: &[IdRange], back: &[IdRange]) -> Option<u64> {
         let mut targets: Vec<IdRange> = Vec::new();
+        let repeat = self.opts.redo_deletion == RedoDeletion::Repeat;
         self.each_piece_of(named, |d, q, p, a, b| {
-            if !p.visible() {
+            if repeat || !p.visible() {
                 targets.push(IdRange::new(Id::new(d.peers[q as usize], a), b - a));
             }
         });
@@ -868,6 +900,13 @@ impl Doc {
                 && !self
                     .locate(*peer, *counter)
                     .is_some_and(|at| self.piece(at).visible())
+            {
+                continue;
+            }
+            // A section is part of the state while any element of it is visible (its head may
+            // be deleted or undone, and its text shown: it is moved all the same).
+            if let RegKey::Place { peer, counter } = k
+                && !self.section_visible((*peer, *counter))
             {
                 continue;
             }

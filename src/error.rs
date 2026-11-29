@@ -40,6 +40,9 @@ pub enum LimitKind {
     Lamport,
     /// A peer's counter would pass 2^53.
     Counter,
+    /// A move would give a section a key of more components than the format allows (64: a
+    /// constant of format 3, the same for every replica, not a setting).
+    KeyDepth,
 }
 
 /// What an input may hold and what may wait. The defaults suit a document
@@ -108,6 +111,9 @@ pub enum Error {
     },
     /// The element is not an embedded object.
     NotAnEmbed(Id),
+    /// The element is not the head of a section, or a move names it twice, or moves a section
+    /// before itself.
+    NotAHead(Id),
     /// The element is not in this document (yet).
     UnknownElement(Id),
     /// Bytes that cannot be read.
@@ -157,6 +163,10 @@ impl fmt::Display for Error {
             }
             Error::NotABoundary { pos } => write!(f, "position {pos} is inside a character"),
             Error::NotAnEmbed(id) => write!(f, "element {id} is not an embedded object"),
+            Error::NotAHead(id) => write!(
+                f,
+                "element {id} is not the head of a section that can be moved there"
+            ),
             Error::UnknownElement(id) => write!(f, "element {id} is not in the document"),
             Error::Decode(e) => write!(f, "cannot read the input: {e}"),
             Error::UnsupportedFormat { version } => {

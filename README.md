@@ -2,7 +2,8 @@
 
 A collaborative rich-text CRDT in Rust: one sequence of characters and embedded objects per
 document, formatting as marks with an expand rule per key, last-writer-wins fields and maps,
-undo of one's own changes, sync by version vectors and binary updates.
+sections that move as themselves, undo of one's own changes, sync by version vectors and binary
+updates.
 
 No dependency, `#![forbid(unsafe_code)]`, MIT (`LICENSE`). Version 0.1.0, not released yet
 (`CHANGELOG.md`, "Status" below).
@@ -67,9 +68,22 @@ wire format; DESIGN.md is how it works and why.
   Text typed by someone who saw the mark has the marks its editor gave it, and keeps them.
 - **Last-writer-wins registers**: fields of embeds, and named maps (settings, comment threads).
   Registers written together (`set_fields`, `map_set_all`: a kind and its level) are undone together.
-  `map_choices` says who chose what of an entry, and whether they have taken it back.
+  `map_choices` says who chose what of an entry, and whether they have taken it back; `map_source`
+  and `field_source` who chose the value shown; `embeds_with_field` which embeds have a field of a
+  name written. A field of an embed that is not shown is no effect of a step by itself.
+  `plain_embeds` counts the embeds that are no heads of sections, in whatever state (O(1)): a
+  function of the operations, the same on every replica that has them.
+- **Sections that move as themselves**: an embed inserted as a head (`insert_head`, a paragraph's
+  marker) starts a section, which runs to the next head; `move_sections` shows sections at another
+  place without copying anything. What anybody types into a section while it moves goes with it,
+  two people who move it at once leave it at one place, an undo of a move takes it back by the
+  rule of a register (a move somebody else moved on is left), and what an undo or a redo brings
+  back inside it comes back there. `Change::Move` says what an editor moves. `insert_after` (and
+  `insert_head_after`, `insert_embed_after`) writes right after any element, deleted or not, so
+  what is written at the start of a section whose head is deleted stays in that section.
 - **Copies**: an insertion that says which elements it copies (`insert_copy`,
-  `insert_embed_copy`): an editor's move of a paragraph, as a deletion and an insertion of copies.
+  `insert_embed_copy`): a move of text that is no section, or of a paragraph of a document made
+  without heads, as a deletion and an insertion of copies.
   A copy shows only while the typing it comes from is in force, so an undo of the typing reaches
   what a move made of it, and its redo brings it back there; and it reads the marks its source had
   when the move was made, so an undo or a redo of those reaches it too.
@@ -115,13 +129,26 @@ Each is tested (the crate's `tests/`, which need no other crate).
    (each made without having seen the other); and **a redo
    does its step again**: redone in the reverse order, the document is at every step what it was
    before that step's undo, and redone in any order it is what it was at the end. A redo leaves what
-   another replica chose since, or chose after the step's own choice and still stands behind, and
-   text that replica had deleted too and has brought back itself.
+   another replica chose since, or chose after the step's own choice and still stands behind; it
+   deletes again all its step deleted, also text another replica had deleted too and has brought
+   back itself since (`DocOptions::redo_deletion`: `RedoDeletion::LeaveRestored` leaves that text).
    **An undo of typing reaches its copies** (an insertion that says it copies it, and copies of
    those): they are hidden with it, also a copy made at the same time as the undo, and its redo
    shows them again; an undo of a copy's own insertion (a move taken back) takes back that copy
    only, never what another replica made of it since. **An undo of a mark reaches the copies of
    what it covers** whose writers had it (a move made after the mark), and its redo too.
+6. **A section moves as itself** (`move_sections`): every element is in exactly one section and
+   every section is shown once, so a move duplicates and loses nothing, also when several people
+   move overlapping sets of sections at once (one place each, the later move's; a move's sections
+   win or lose together). What is typed into a section, deleted or undone in it, or styled in it,
+   at the same time as its move or later, is where the section is. An undo of a move that is in
+   force shows the section where another's move of it that stands put it, else where it was; one
+   that somebody else moved on, or that a concurrent move overrode, changes nothing; a redo shows
+   the move again unless another moved the section since. A section whose head's insertion is
+   undone and that was cut from the text of another section (an undone split) is shown right after
+   the section it was cut from (the later part of it, when the text before it was split again
+   since), wherever that is, unless another's move of it stands. No cycle can arise: a section's place never refers to
+   where another is shown.
 5. **Bytes that cannot be read, another document's update, or a limit change nothing** (each input
    is checked whole before any of it is applied), and an aborted transaction never was. Operations
    whose causes have not arrived wait, bounded, are integrated as soon as those are there (an import
@@ -129,7 +156,10 @@ Each is tested (the crate's `tests/`, which need no other crate).
    exported. No input makes the decoder or the import panic, or a replica hold memory out of
    proportion to it: at most about 50 bytes a byte of it in the worst shapes known (every other character
    of a text turned off, an operation each of twenty thousand peers, marks over staircases of a run),
-   beside about a megabyte whatever the input. What a replica took it can load again, with the limits it had.
+   and for a move of many sections about 400 to 600 bytes a section it names (its place register, its key,
+   its position; a section is named in two bytes or more, so up to about 250 bytes a byte of such a move),
+   beside about a megabyte whatever the input. A move's prefix is kept once, whatever the number of its
+   sections. What a replica took it can load again, with the limits it had.
 
 ## Limits
 
@@ -144,12 +174,24 @@ Each is tested (the crate's `tests/`, which need no other crate).
   word typed is about 56 bytes of history (a book of 1.2 million operations typed with a group
   closed at every word, 636,034 groups: 28.5 MB held by the replica that typed it, the document
   included). A snapshot keeps none of it.
-- **No move of a range**: a move is a deletion and an insertion of copies. Text typed into a
-  paragraph while another replica moves it stays at the old place; two replicas that move one
-  paragraph at once make two copies of it; an undo of a move brings the old text back at its place
-  also when another moved the copy on meanwhile, which then shows it twice. Copies only tie an
-  undo of the typing, and the marks the mover saw, to them: a mark made over the old place after
-  the move or at the same time stays there.
+- **Sections, not ranges, move**: a range of text inside a section (a sentence to another
+  paragraph) is moved by copies, with their limits (text typed into it meanwhile stays at the old
+  place; two concurrent moves make two copies). A document made before sections (format 1 or 2)
+  has none and moves by copies.
+- **What changes a section's boundaries at the same time as its move** ends somewhere unexpected,
+  keeping every character once: a section cut from a moved one by somebody who had not seen the
+  move stays at the old place (with the text after the cut); a section whose head is deleted at
+  the same time (a join) shows its text with what is shown before its new place; text typed at the
+  end of a section at the same moment as a head inserted there may go with the new section. And a
+  section that was joined into a moved one keeps its own place when the move is undone.
+- **Two moves that name different sets of sections for what one user sees as one unit** (one
+  mover saw a split undone or a join that the other had not seen, so one names two sections where
+  the other names one), made at the same time, can leave those sections at two places: the later
+  move wins each section it names, and a section only one of them names follows that one. Nothing
+  is lost or duplicated.
+- **Keys grow** by one component per move into the run of sections split from one moved section;
+  a key has at most 64 components (a constant of the format), past which a move is refused
+  (`LimitKind::KeyDepth`). Ordinary editing stays at one to five.
 - **Peer ids are the caller's**: two writers with one id fork a document. The engine refuses two
   operations of one id where they meet, and can do no more about it. Take a new one
   (`PeerId::random`) each time a document is opened: a peer that goes on from a snapshot older than
@@ -167,24 +209,26 @@ Each is tested (the crate's `tests/`, which need no other crate).
   **insertions at one place at the same time** are compared with each other: two histories of n and m
   insertions, each before the last one, merge in n times m steps (3,000 and 3,000: 55 ms; 20,000 and
   20,000: 4 s; forwards, as people type, 28 ms), and n writers' first characters in n times n (20,000:
-  3 s). A
+  3 s). **Moves into one gap** keep a list of positions with their indices: each move put before the
+  others there is a pass over that list (10,000 crafted moves into one gap, each before the last one,
+  150 KB: 0.7 s; 20,000: 3 s; appended at its end: 0.05 s). A
   document cut into a million separate pieces (a character typed at a random place a million times)
   loads in about 5 s and a keystroke in it takes 0.1 ms at the 99th percentile; a book typed from start
   to end is 40,000 pieces and loads in 35 ms.
 - **An undo of a mark lets an older value of the same key show again**, also one older than a
   concurrent one, when the mark that won is taken away.
-- The wire is its own, not Yjs's or Automerge's (format version 2; version 1, which has no copies,
-  is still read).
+- The wire is its own, not Yjs's or Automerge's (format version 3; versions 1 and 2, which have no
+  sections, and version 1 no copies, are still read).
 
 ## Format stability
 
 What a replica writes (updates, snapshots, version vectors, cursors) is a format of its own,
-FORMAT.md, with a version number in every update and snapshot. 0.1.0 writes version 2 and reads 1
-and 2.
+FORMAT.md, with a version number in every update and snapshot. 0.1.0 writes version 3 and reads 1,
+2 and 3.
 
 - **A reader refuses a version newer than its own** (`Error::UnsupportedFormat`) and never guesses.
-  How a version reads the ones before it is written in FORMAT.md (version 2 reads version 1 as
-  written: nothing of version 1 means otherwise in version 2).
+  How a version reads the ones before it is written in FORMAT.md (version 3 reads versions 1 and 2
+  as written: nothing of them means otherwise in version 3).
 - **A change of meaning is a new version, also where no byte changes.** Two replicas that read the
   same operations differently hold different documents and cannot tell, so a change of a rule
   under "What the operations mean" in FORMAT.md (which value a register shows, which elements a
@@ -192,7 +236,7 @@ and 2.
   new tag or field does. The version says how every byte of the input is read, not only how it is
   laid out.
 - **Until 1.0.0** a minor release (0.1 to 0.2) may move to a new format version; its CHANGELOG
-  says what changed and which versions it still reads. Versions 1 and 2 were never released:
+  says what changed and which versions it still reads. Versions 1 to 3 were never released:
   their meaning is the one 0.1.0 gives them (during development the meaning of a copy's marks
   changed without a new number, which this rule forbids from the first release on).
 - **What 1.0.0 is to promise**: every 1.x reads what every earlier 1.x wrote, with the meaning
@@ -212,17 +256,22 @@ What was tested, and how:
   their definition after every step, change sets applied to a mirror), random sessions of every
   kind of operation among replicas with different rules delivered in random orders and in parts,
   with undo, redo, aborted transactions and reloads, crafted operations among honest ones, the
-  decoder on mutated input, and the cases of undo, marks and copies one by one. The longer runs
-  (`--ignored`, in release) are the same sessions by the tens of thousands, and measurements.
+  decoder on mutated input, and the cases of undo, marks, copies and moves one by one; random
+  sessions with moves of sections (one to three at a time, to random places, aborted, undone and
+  redone) whose every step is held against keys and an order computed from scratch and against
+  the change sets applied to a mirror (`tests/sections.rs`; 20,000 sessions of 120 steps pass in
+  release). The longer runs (`--ignored`, in release) are the same sessions by the tens of
+  thousands, and measurements.
 - **Behind an editor**: an editor's document model (paragraphs, headings, lists, images,
   comment threads, settings) kept in one document of this crate, with moves, splits and joins,
   judged by random sessions of three replicas (50 actions each, late, repeated and partial
   delivery, reloads from snapshots, relays) against what the writers did and what undo is to do.
-  In the last run of 100,000 sessions no replicas diverged and no character, block or order was
-  lost; 14 sessions failed a check, 13 of them a mark the check expected on text typed concurrently
-  beside a marked range (next to a line break, an embed or a deleted character of it), 1 a redo
-  that deleted again text another writer had brought back.
-  Whether those are the engine's or the checks' is not settled.
+  Before sections, in the last run of 100,000 sessions, no replicas diverged and no character, block
+  or order was lost; 14 sessions failed a check, 13 of them a mark the check expected on text typed
+  concurrently beside a marked range (next to a line break, an embed or a deleted character of it),
+  1 a redo that deleted again text another writer had brought back. With sections, every paragraph
+  of that editor moves as a section: on a document of 10,000 paragraphs a move takes about 0.1 ms
+  in the crate and the update is about 40 bytes.
 - **Hostile input**: an hour of crafted and mutated updates imported as a server receives them
   (311 million inputs): no panic, memory bounded.
 - **Where**: macOS (arm64) only; the tests on rustc 1.88.0 (`rust-version`), 1.89.0 and 1.97.1,

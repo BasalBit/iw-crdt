@@ -25,8 +25,9 @@ pub(crate) const MAGIC_UPDATE: &[u8; 4] = b"RTCU";
 /// The magic of a snapshot.
 pub(crate) const MAGIC_SNAPSHOT: &[u8; 4] = b"RTCS";
 /// The format version this crate writes (and every one before it, which it reads: version 1
-/// has no insertions with copies, tags 10 and 11).
-pub(crate) const VERSION: u64 = 2;
+/// has no insertions with copies, tags 10 and 11; version 2 has no heads and moves, tags 12 to
+/// 14).
+pub(crate) const VERSION: u64 = 3;
 
 /// Appends bytes.
 pub(crate) struct Writer {
@@ -345,9 +346,12 @@ impl<'a> Encoder<'a> {
             }
             _ => Vec::new(),
         };
+        let head = matches!(op.body, Body::Embed { head: Some(_), .. });
         let tag = match (op.tag(), copies.is_empty()) {
             (1, false) => 10,
             (2, false) => 11,
+            // (A head is never a copy.)
+            (2, true) if head => 12,
             (t, _) => t,
         };
         self.body.u8(tag);
@@ -395,6 +399,7 @@ impl<'a> Encoder<'a> {
                 seen,
                 marks,
                 fields,
+                head,
                 ..
             } => {
                 self.id_ref(*left);
@@ -406,6 +411,40 @@ impl<'a> Encoder<'a> {
                     self.copies(&copies);
                 }
                 self.pairs(fields);
+                if let (Some(prefix), true) = (head, copies.is_empty()) {
+                    self.body.varint(prefix.len() as u64);
+                    for id in prefix.iter() {
+                        self.id_ref(Some(*id));
+                    }
+                }
+            }
+            Body::Move {
+                heads,
+                prefix,
+                gap,
+                left,
+                right,
+                ..
+            } => {
+                self.body.varint(heads.len() as u64);
+                for h in heads.iter() {
+                    self.id_ref(Some(*h));
+                }
+                self.body.varint(prefix.len() as u64);
+                for id in prefix.iter() {
+                    self.id_ref(Some(*id));
+                }
+                self.id_ref(*gap);
+                self.id_ref(*left);
+                self.id_ref(*right);
+            }
+            Body::KeyBack { head, write } => {
+                self.id_ref(Some(*head));
+                let of = match write {
+                    Write::Back { of, .. } => *of,
+                    Write::Choice(_) => None,
+                };
+                self.id_ref(of);
             }
             Body::Delete { targets } => self.ranges(targets),
             Body::Mark {
@@ -812,14 +851,17 @@ fn read_op(r: &mut Reader<'_>, t: &Tables, limits: &Limits, version: u64) -> Res
     if matches!(tag, 10 | 11) && version < 2 {
         return Err(r.fail("an insertion with copies in format version 1"));
     }
+    if matches!(tag, 12..=14) && version < 3 {
+        return Err(r.fail("a head or a move in format version 1 or 2"));
+    }
     let (body, len) = match tag {
-        1 | 2 | 10 | 11 => {
+        1 | 2 | 10 | 11 | 12 => {
             let left = read_ref(r, t)?;
             let right = read_ref(r, t)?;
             let rv = read_ref(r, t)?;
             let seen = read_vv(r, t, peer)?;
             let marks = read_pairs(r, t, limits, true)?;
-            let copies = if tag >= 10 {
+            let copies = if tag == 10 || tag == 11 {
                 read_copies(r, t, peer, counter)?
             } else {
                 no_copies()
@@ -858,6 +900,16 @@ fn read_op(r: &mut Reader<'_>, t: &Tables, limits: &Limits, version: u64) -> Res
                 )
             } else {
                 let fields = read_pairs(r, t, limits, false)?;
+                let head = if tag == 12 {
+                    let n = r.count(1)?;
+                    let mut p = Vec::with_capacity(n);
+                    for _ in 0..n {
+                        p.push(read_ref(r, t)?.ok_or_else(|| r.fail("a position that is none"))?);
+                    }
+                    Some(p.into())
+                } else {
+                    None
+                };
                 (
                     Body::Embed {
                         left,
@@ -867,10 +919,55 @@ fn read_op(r: &mut Reader<'_>, t: &Tables, limits: &Limits, version: u64) -> Res
                         marks,
                         copies,
                         fields,
+                        head,
                     },
                     1,
                 )
             }
+        }
+        13 => {
+            let k = r.count(1)?;
+            if k == 0 {
+                return Err(r.fail("a move of no section"));
+            }
+            let mut heads = Vec::with_capacity(k);
+            for _ in 0..k {
+                heads.push(read_ref(r, t)?.ok_or_else(|| r.fail("a head that is none"))?);
+            }
+            let mut sorted = heads.clone();
+            sorted.sort_unstable();
+            if sorted.windows(2).any(|w| w[0] == w[1]) {
+                return Err(r.fail("a move that names a head twice"));
+            }
+            let m = r.count(1)?;
+            let mut prefix = Vec::with_capacity(m);
+            for _ in 0..m {
+                prefix.push(read_ref(r, t)?.ok_or_else(|| r.fail("a position that is none"))?);
+            }
+            let gap = read_ref(r, t)?;
+            let left = read_ref(r, t)?;
+            let right = read_ref(r, t)?;
+            (
+                Body::Move {
+                    heads: heads.into(),
+                    prefix: prefix.into(),
+                    gap,
+                    left,
+                    right,
+                },
+                k as u64,
+            )
+        }
+        14 => {
+            let head = read_ref(r, t)?.ok_or_else(|| r.fail("a key back without its head"))?;
+            let of = read_ref(r, t)?;
+            (
+                Body::KeyBack {
+                    head,
+                    write: Write::Back { value: None, of },
+                },
+                1,
+            )
         }
         3 => (
             Body::Delete {

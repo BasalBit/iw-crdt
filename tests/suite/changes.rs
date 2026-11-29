@@ -41,6 +41,14 @@ fn apply(model: &mut Vec<char>, d: &mut Doc) {
                     assert_eq!(elems.len as usize, len);
                     model.drain(at..at + len);
                 }
+                Change::Move { from, len, to, .. } => {
+                    assert!(from + len <= model.len(), "a move past the end");
+                    let moved: Vec<char> = model.drain(from..from + len).collect();
+                    assert!(to <= model.len(), "a move to past the end");
+                    for (i, ch) in moved.into_iter().enumerate() {
+                        model.insert(to + i, ch);
+                    }
+                }
                 Change::Format { .. } | Change::Field { .. } | Change::Map { .. } => {}
             }
         }

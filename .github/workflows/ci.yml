@@ -1,5 +1,6 @@
 # CI of iw-crdt. Toolchains come from rustup, which GitHub's runners have; the only action
-# used is actions/checkout, pinned to a version.
+# used is actions/checkout, pinned to a version (v5.1.0: v5 runs on Node 24; v4 ran on
+# Node 20, which GitHub deprecated).
 name: CI
 
 on:
@@ -36,7 +37,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4.2.2
+      - uses: actions/checkout@v5.1.0
       - name: Install Rust ${{ matrix.toolchain }}
         run: |
           rustup toolchain install ${{ matrix.toolchain }} --profile minimal --no-self-update
@@ -57,7 +58,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4.2.2
+      - uses: actions/checkout@v5.1.0
       - name: Install Rust stable with clippy and rustfmt
         run: |
           rustup toolchain install stable --profile minimal --component clippy,rustfmt --no-self-update
@@ -82,7 +83,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4.2.2
+      - uses: actions/checkout@v5.1.0
       - name: Install Rust stable
         run: |
           rustup toolchain install stable --profile minimal --no-self-update

@@ -1,7 +1,9 @@
 //! Undo and redo of one's own changes, with others typing beside: the cases
 //! a collaborative editor must get right, and the bugs of the engines before.
 
-use iw_crdt::{Doc, DocId, DocOptions, Expand, InsertMarks, MarkRules, PeerId, Unit, Value};
+use iw_crdt::{
+    Doc, DocId, DocOptions, Expand, InsertMarks, MarkRules, PeerId, RedoDeletion, Unit, Value,
+};
 
 fn new_doc(peer: u64) -> Doc {
     Doc::new(
@@ -300,31 +302,36 @@ fn a_deletion_comes_back_once() {
     }
 }
 
-/// A redo of a deletion deletes again what its undo brought back, and nothing
-/// another replica brought back in between (found by a random session, seed 8833).
+/// A redo of a deletion repeats its step: it deletes again what another replica, which had
+/// deleted it too, brought back in between (`RedoDeletion::Repeat`, the default); with
+/// `RedoDeletion::LeaveRestored` it deletes again what its undo brought back and nothing another
+/// replica brought back (the rule a random session asked for before).
 #[test]
 fn a_redo_does_not_take_back_what_another_brought_back() {
-    let mut a = start(1, "abcdef");
-    let mut b = replica(&a, 2);
-    // Both delete "cd"; A also "ef" afterwards.
-    a.transact().delete(2..4).unwrap();
-    a.close_group();
-    b.transact().delete(2..4).unwrap();
-    b.close_group();
-    sync(&mut a, &mut b);
-    assert_eq!(a.text(), "abef");
-    a.undo().unwrap();
-    assert_eq!(a.text(), "abef", "the other's deletion holds it");
-    b.undo().unwrap();
-    sync(&mut a, &mut b);
-    assert_eq!(a.text(), "abcdef", "B brought it back");
-    assert!(a.redo().unwrap());
-    assert_eq!(
-        a.text(),
-        "abcdef",
-        "A's undo brought back nothing of it: nothing to delete again"
-    );
-    sync(&mut a, &mut b);
+    for (how, want) in [
+        (RedoDeletion::Repeat, "abef"),
+        (RedoDeletion::LeaveRestored, "abcdef"),
+    ] {
+        let mut a = start(1, "abcdef");
+        a.set_redo_deletion(how);
+        let mut b = replica(&a, 2);
+        // Both delete "cd".
+        a.transact().delete(2..4).unwrap();
+        a.close_group();
+        b.transact().delete(2..4).unwrap();
+        b.close_group();
+        sync(&mut a, &mut b);
+        assert_eq!(a.text(), "abef");
+        a.undo().unwrap();
+        assert_eq!(a.text(), "abef", "the other's deletion holds it");
+        b.undo().unwrap();
+        sync(&mut a, &mut b);
+        assert_eq!(a.text(), "abcdef", "B brought it back");
+        assert!(a.redo().unwrap());
+        assert_eq!(a.text(), want, "{how:?}");
+        sync(&mut a, &mut b);
+        assert_eq!(b.text(), want, "{how:?}");
+    }
     // And where its undo did bring it back, the redo takes it out again.
     let mut c = start(1, "abcdef");
     c.transact().delete(2..4).unwrap();

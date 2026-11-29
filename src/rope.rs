@@ -1,8 +1,10 @@
 //! The sequence in memory: pieces (runs of elements of one operation with one
-//! state) in leaves of at most 64, the leaves in document order with a Fenwick
-//! tree over five measures (every element, and the visible UTF-8 bytes, UTF-16
-//! units, chars and embeds), so a position in any unit, an element's index
-//! and an embed's rank are each found in O(log n).
+//! state) in leaves of at most 64, the leaves in the order shown (the order of the
+//! list where no section left its place: `sections.rs`) with a Fenwick tree over six
+//! measures (every element, the visible UTF-8 bytes, UTF-16 units, chars and embeds,
+//! and the heads of sections whatever their state), so a position in any unit, an
+//! element's index, an embed's rank and the section an element is in are each
+//! found in O(log n).
 
 /// The most pieces a leaf holds before it is split in two.
 pub(crate) const LEAF_MAX: usize = 64;
@@ -46,7 +48,16 @@ pub(crate) struct Piece {
     pub reads_more: bool,
 }
 
+/// What `byte_start` holds for the piece of a head (an embed has no text, and its
+/// `byte_start` is 0 otherwise): so that a piece stays 48 bytes.
+pub(crate) const HEAD: u32 = 1;
+
 impl Piece {
+    /// The head of a section (an embed inserted as a head: `sections.rs`).
+    pub fn head(&self) -> bool {
+        self.embed && self.byte_start == HEAD
+    }
+
     pub fn visible(&self) -> bool {
         self.ins_on && self.src_on && self.dels == 0
     }
@@ -60,10 +71,12 @@ impl Piece {
                 utf16: self.utf16 as u64,
                 chars: len,
                 embeds: self.embed as u64,
+                heads: self.head() as u64,
             }
         } else {
             Sums {
                 elems: len,
+                heads: self.head() as u64,
                 ..Sums::default()
             }
         }
@@ -86,9 +99,11 @@ pub(crate) enum M {
     Utf16,
     Chars,
     Embeds,
+    /// Heads of sections, visible or not.
+    Heads,
 }
 
-/// The five measures of a run of pieces.
+/// The six measures of a run of pieces.
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
 pub(crate) struct Sums {
     pub elems: u64,
@@ -96,6 +111,8 @@ pub(crate) struct Sums {
     pub utf16: u64,
     pub chars: u64,
     pub embeds: u64,
+    /// Heads, whatever their state.
+    pub heads: u64,
 }
 
 impl Sums {
@@ -106,6 +123,7 @@ impl Sums {
             M::Utf16 => self.utf16,
             M::Chars => self.chars,
             M::Embeds => self.embeds,
+            M::Heads => self.heads,
         }
     }
 
@@ -115,6 +133,7 @@ impl Sums {
         self.utf16 = self.utf16.wrapping_add(o.utf16);
         self.chars = self.chars.wrapping_add(o.chars);
         self.embeds = self.embeds.wrapping_add(o.embeds);
+        self.heads = self.heads.wrapping_add(o.heads);
     }
 
     pub fn sub(&mut self, o: &Sums) {
@@ -123,6 +142,7 @@ impl Sums {
         self.utf16 = self.utf16.wrapping_sub(o.utf16);
         self.chars = self.chars.wrapping_sub(o.chars);
         self.embeds = self.embeds.wrapping_sub(o.embeds);
+        self.heads = self.heads.wrapping_sub(o.heads);
     }
 }
 

@@ -1,4 +1,4 @@
-# The binary format, version 2
+# The binary format, version 3
 
 What `iw-crdt` writes and reads (updates, snapshots, version vectors, cursors), and what the
 operations mean: enough for a second implementation to hold the same documents. A reader refuses
@@ -8,10 +8,14 @@ changes (two replicas that read the same bytes differently hold different docume
 tell). Each version says here how it reads the versions before it. What a release promises about
 versions is README.md, "Format stability".
 
-**Version 2** (2026-11-26) adds insertions that copy other elements (tags 10 and 11, "Copies"
-below: an editor's move); everything else is version 1's. This crate writes version 2 and reads
-both: a version 1 input is read as written, and one that holds tag 10 or 11 is refused. (Version 1
-was never released; the rule of registers below is the one this crate's 0.1.0 applies to both.)
+**Version 3** (2026-11-27) adds sections and their moves (tags 12, 13 and 14, "Sections and
+moves" below): an embed may be the head of a section, and a move shows sections at another place
+without copying anything. **Version 2** (2026-11-26) added insertions that copy other elements
+(tags 10 and 11, "Copies"). This crate writes version 3 and reads all three: an input of version 1
+or 2 is read as written (it has no heads: the whole document is one section, in the order of the
+list), one of version 1 that holds tag 10 or 11 is refused, and one of version 1 or 2 that holds
+tag 12, 13 or 14 is refused. (Versions 1 to 3 were never released; the rule of registers below is
+the one this crate's 0.1.0 applies to all of them.)
 
 ## Conventions
 
@@ -42,7 +46,7 @@ reaches the decoder as any update does). Any other bytes after the operations ar
 
 `strings` is `varint n | n x (varint length | UTF-8)`: mark keys, field keys, map names, map keys
 and the strings values hold, each once. `peers` is `varint n | n x varint peer id`, each id once.
-`flags` is reserved: it must be 0 in versions 1 and 2.
+`flags` is reserved: it must be 0 in versions 1 to 3.
 
 An operation is
 
@@ -59,9 +63,16 @@ op      := u8 tag | varint peer index | varint counter | varint lamport | body
 9 MapBack    body := varint map | varint key | value or 7 | ref of
 10 TextCopy  body := ref left | ref right | ref rv | vv | pairs marks | copies | bytes text
 11 EmbedCopy body := ref left | ref right | ref rv | vv | pairs marks | copies | pairs fields
+12 Head      body := ref left | ref right | ref rv | vv | pairs marks | pairs fields
+                     | varint m | m x ref prefix
+13 Move      body := varint k | k x ref head | varint m | m x ref prefix | ref gap | ref left
+                     | ref right
+14 KeyBack   body := ref head | ref of
 ```
 
-(Tags 10 and 11 are version 2's: a `Text` or an `Embed` some of whose elements are copies.)
+(Tags 10 and 11 are version 2's: a `Text` or an `Embed` some of whose elements are copies. Tags
+12 to 14 are version 3's: an `Embed` that is the head of a section, a move of sections, and what
+an undo or a redo shows of a section's key.)
 
 - **ref** is an id or none: `varint 0`, or `varint (peer index + 1) | varint counter`.
 - **pairs** is `varint n | n x (varint string index | value)`. A repeated key keeps its last value;
@@ -94,6 +105,15 @@ op      := u8 tag | varint peer index | varint counter | varint lamport | body
   write `of` gave the register (none: what it was before any), or 7, no value, as never written.
 - **Undo**'s targets are operations **of its own peer**, earlier than itself (`counter + length <=
   the operation's own counter`, else the input is refused), each with an undo count.
+- **Head**: an `Embed` (as tag 2, never a copy) that is the head of a section, with the `prefix`
+  of its initial key (refs that are not none: positions, below). `m` may be 0.
+- **Move**: `k` heads (refs not none, distinct: an input with a head named twice is refused, `k`
+  at least 1), the `prefix` of the keys it gives them (refs not none), its `gap` (a head; none:
+  the end of the list) and its two origins in the positions list of that gap (positions or none).
+  It takes `k` counters: its positions are `(peer, counter) .. (peer, counter + k - 1)`, the one
+  for head `i` being `counter + i`, and `k` Lamport times from its own.
+- **KeyBack**: written by an undo or a redo: the key of the section of `head` is the key that the
+  choice `of` gave it (none: its initial key).
 - **copies** is `varint n | n x (varint at | varint length | varint peer index | varint counter)`,
   n at least 1: elements `at .. at + length` of the insertion (0 is its first) are copies of the
   elements `(peer, counter) .. (peer, counter + length)`, in order. The runs are sorted by `at`,
@@ -103,10 +123,12 @@ op      := u8 tag | varint peer index | varint counter | varint lamport | body
 ## What the operations mean
 
 **Readiness.** An operation is integrated when its peer's previous counter is, and: a `Text` or an
-`Embed` when `left`, `right` and `rv` are, and the last element of each run it copies; a `Delete` when the last element of each of its ranges is; a
+`Embed` when `left`, `right` and `rv` are, and the last element of each run it copies; a `Head`
+too, and when every id of its prefix is; a `Delete` when the last element of each of its ranges is; a
 `Mark` too, and when everything in its `vv` is (`(p, n)`: counter n - 1 of p); a `Field` or a
-`FieldBack` when its target is. `of` is not waited for. What is not ready waits; it is never part of an
-export. Integration in any order that respects this gives the same document.
+`FieldBack` when its target is; a `Move` when its heads, every id of its prefix, its gap and its two
+origins are; a `KeyBack` when its head is. `of` is not waited for. What is not ready waits; it is
+never part of an export. Integration in any order that respects this gives the same document.
 
 **One operation an id.** Two operations that take a counter of one peer and differ do not belong to one
 document; a reader that has integrated one refuses an input with the other, whole, and an update (or the updates
@@ -119,7 +141,10 @@ A snapshot's waiting operations are not compared with each other (they came from
 cut: a text of
 the next counter whose `left` is the last character of the text before it, with the same `right`, `rv`,
 `vv` and `marks`, is the same run, written as one operation or in parts, whatever came between (the
-Lamport times of its characters are not compared; nothing uses them). A text with copies is cut with its runs
+Lamport times of its characters are not compared; nothing uses them). **A `Move` is never cut**: it
+is one operation of `k` counters, exported whole, and an input that holds an operation whose
+counters overlap those of a `Move` (a part of one, or another operation of one of its counters) is
+refused by the rule above, as any operation that is no text is compared whole. A text with copies is cut with its runs
 (each part names what its own elements copy, `at` counted from its first) and compared run by run; a writer never
 goes on typing into one, nor goes on into a text with copies from one without.
 
@@ -153,7 +178,15 @@ too) when: `left`, `right` or `rv` names a counter that is no element; `index(le
 the left origin of the element `right` lies strictly between the two; or the right origin of the element
 `left` does. No writer makes one. Other operations: a range that names what is no element has no effect
 on it; a `Field` or a `FieldBack` whose target is no embedded object has none; what a `Mark` names
-beyond its `vv` (and beyond its own peer's earlier counters) has none.
+beyond its `vv` (and beyond its own peer's earlier counters) has none. A `Head` whose prefix names
+what is no position (below), or holds more than 63 ids, is a plain embed: an element that is no
+head. A `Move` has no effect (it makes no position and no choice) when one of its heads is no
+head, its gap is no head (and not none), an id of its prefix is no position, its prefix holds more
+than 62 ids (its keys would hold more than 64 components), or its origins are without effect in
+the positions list of its gap by the rules above (`left` or `right` not a position of that gap,
+`index(left) >= index(right)`, or the origins of the two strictly between them). A `KeyBack` whose
+head is no head has none. These limits are constants of the format, the same for every reader;
+no setting of a replica changes them.
 
 **Undo counts.** Each counter of a peer has the largest count any `Undo` of that peer gave it (0: none
 did). Odd: the operation is off. Even: on.
@@ -198,10 +231,60 @@ register has the value of its write with the largest stamp among those that stan
 value before any write). So a choice turned off by its writer's undo shows no more, and neither does a
 back of it; when every write that followed a value is off, that value shows again.
 
+**Sections and moves** (version 3). A **head** is the element of a `Head` (not a plain embed by the
+rule above). A **section** is a head and its **run**: the elements after it in the list up to the
+next head, whatever their states (visible, deleted, undone); the elements before every head are
+the **first section**. A **position** is an element of a `Move` with effect; it is never shown and
+never anything but a component of keys. Each gap (a head, or the end of the list) has a list of
+the positions whose `Move` names it, ordered by the scan of "The sequence" over that list, with
+the `Move`'s `left` and `right` as origins of its first position and each next position's left
+origin the one before it (a run, as the characters of a text).
+
+A **key** is a sequence of components, positions then a head. Two components compare thus: a
+head `h` stands for `(index of h in the list, 1)`; a position of gap `g` for `(index of g in the
+list, 0, index of the position in g's list)`, the end gap's index past every element's; tuples
+compare left to right. Two keys compare component by component, the first that differs deciding
+(no key is a prefix of another, and two sections never have the same key: their last components
+are their own heads).
+
+The **place register** of a head is a register (below) whose choices are those of the `Move`s that
+name it: the choice of a `Move` for its head `i` is named `(peer, counter + i)`, is on while that
+counter is on, has the `Move`'s stamp, and gives the key `prefix`, its position, the head. Its
+backs are the `KeyBack`s of the head; a `KeyBack` stands when it is on and `of` is none or names a
+choice of this register that is on (the position the `Move` made for this head; any other id
+names no choice of it). With no write standing, or a back of none shown, the head shows its
+**initial key**: the `Head`'s prefix then itself; but while its insertion is off, for a head **cut
+from text** (its `right` is an element that is no head, or its `rv` is a character: its section took
+that text and what follows it), the **derived** key: the prefix of the key shown by the section it
+was cut from, then itself. The section it was cut from: let F be the section that holds its `left`
+(none when `left` is none or in the first section); walking back from the head, section by section
+in the order of the list, the first section that is F, or that is cut from F's text (its head is
+cut from text and the section holding its `left` is F, or a section cut from F's text in the same
+way), is the one; reaching the first section, F. (A section between them that is not cut from text
+took nothing of it: one made at the end of the text before it.)
+
+**The order shown** is the first section, then every other section in the order of the keys their
+heads show, each section's elements in the order of the list. Every position given and taken is
+one of the order shown (a document with no heads shows the list's order).
+
 **What a writer does.** Its Lamport time is one more than the largest it has seen (an insertion of n
-elements takes n of them); an insertion's neighbours are the visible elements at the caret; an undo
+elements takes n of them); an insertion's neighbours are the visible elements at the caret (in the
+order shown: `left` is the visible element before the caret, `right` the element after it in the
+list, `rv` the visible element after the caret); a head takes as prefix the prefix of the key of
+the section of the element before it (none when there is none), so it is shown right after the
+part it is cut from. A writer may also insert right after any element, visible or not: `left` is
+that element, `right` the element after it in the list, `rv` the visible element after the place in
+the order shown (what every replica already integrates when `left` was deleted meanwhile; no new
+operation). A move of sections `s1 .. sk` to before the section of `to` (or the end): let
+`beta` be `to`'s key (none for the end) and `alpha` the key of the section shown last before it
+among the rest (empty for the first section); `j` the first index where they differ (0 for the
+end); its gap is `beta[j]` when that is a head, its gap when it is a position (the end for the
+end); its positions go right before `beta[j]` when that is a position, else after the last
+position of the gap; its prefix is `beta[0 .. j]`. A writer refuses a move whose keys would hold
+more than 64 components. An undo
 raises the counts of the operations of its step by one, in one `Undo`, and writes the registers of it
-that show the step's values back; a move of text deletes it and inserts copies of it (tags 10 and 11); a redo raises the counts of its insertions, marks and register writes
+that show the step's values back (a `KeyBack` for a key); a move of a section is a `Move`, and a move
+of text that is no section deletes it and inserts copies of it (tags 10 and 11); a redo raises the counts of its insertions, marks and register writes
 again, deletes anew what its undo had brought back (or its writer's own undo alone had hidden) and what is
 invisible of what it had deleted, and writes the registers again. Which values those are is the writer's decision (`src/registers.rs`), and
 every other replica only sees the writes.
@@ -219,7 +302,7 @@ Peer 7 types "ab" in bold in document 1, and an update is what another replica l
 
 ```
 52 54 43 55   "RTCU"
-02            format version 2
+03            format version 3
 01 00 00 00 00 00 00 00   document id 1
 00            flags
 01 04 62 6f 6c 64    one string: "bold"
