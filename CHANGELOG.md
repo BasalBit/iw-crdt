@@ -244,4 +244,17 @@ a replica writes):
   they start from, tools to replay, cut down and measure their inputs, and a CI job that runs each
   target for five minutes once a week (README, "Status" and "Building and testing").
 
+Fixed (2026-12-03; the format is unchanged, and so is everything a replica holds and writes):
+
+- **An input whose operations are all ready in order is integrated without a second look at each
+  one's dependencies.** The second fix above sent every such input, a snapshot's load among them,
+  through the loop that asks of each operation whether it is ready, which looks again at every
+  element the operation names, after the input's check had: in a release build the load of a book
+  of 10,000 paragraphs typed from start to end took 3 % longer (35.8 against 34.7 ms; 40,000
+  paragraphs 174.8 against 170.1 ms), and a small document loaded with an update imported into it
+  4 to 5 % longer. Such an input is integrated as it was before that fix again, its operations
+  compared as they come, until one is dropped: that one can leave a later one without an element
+  it names, and the rest go through the loop, where it waits. The same instructions as before the
+  fix (35.2 and 172.0 ms). A test holds the operation that waits after a drop.
+
 Known limits are in the README ("Limits").

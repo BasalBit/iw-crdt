@@ -360,10 +360,10 @@ impl Doc {
             return Ok(out);
         }
         // The common case: everything is ready, in order (but an operation that waited, woken
-        // by one of them, may take counters of a later one: `run` compares that one).
+        // by one of them, may take counters of a later one: `run_ready` compares that one).
         if self.all_ready_in_order(&new) {
             check_input(new.iter())?;
-            out.integrated = self.run(new);
+            out.integrated = self.run_ready(new);
             self.settle();
             return Ok(out);
         }
@@ -481,6 +481,11 @@ impl Doc {
 
     fn integrate_ready(&mut self, op: Op) {
         let have = self.vv_of(op.id.peer);
+        self.integrate_ready_over(op, have);
+    }
+
+    /// [`Doc::integrate_ready`], `have` being what this replica has of the operation's peer.
+    fn integrate_ready_over(&mut self, op: Op, have: u64) {
         if op.end() <= have {
             return;
         }
@@ -566,6 +571,27 @@ impl Doc {
                     integrated += 1 + self.wake(p);
                 }
             }
+        }
+        integrated
+    }
+
+    /// [`Doc::run`] for an input every operation of which was found ready in order
+    /// (`all_ready_in_order`): each is integrated as it comes, without a second look at what it
+    /// names. That holds while none is dropped, since what is integrated meanwhile (an operation
+    /// of the input, which takes the version of its peer to its end, or one it woke) only makes
+    /// more ready. One is dropped as `run` drops it, and leaves its counters past what was
+    /// integrated of its id missing, which a later one may need: the rest go through `run`.
+    fn run_ready(&mut self, new: Vec<Op>) -> usize {
+        let mut integrated = 0;
+        let mut ops = new.into_iter();
+        while let Some(op) = ops.next() {
+            let p = op.id.peer;
+            let have = self.vv_of(p);
+            if op.id.counter < have && self.check_known(&op).is_err() {
+                return integrated + self.run(ops.collect());
+            }
+            self.integrate_ready_over(op, have);
+            integrated += 1 + self.wake(p);
         }
         integrated
     }

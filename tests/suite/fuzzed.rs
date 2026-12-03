@@ -287,6 +287,54 @@ fn an_operation_woken_by_an_import_keeps_its_counter_from_a_later_one() {
     loads_whole(&x.snapshot());
 }
 
+/// What an input drops is missing for a later operation of it, which then waits: a text of peer
+/// 2 at counter 1 ("x") waited for 0@2; an update brought 0@2, then a text of peer 2 over its
+/// counters 1 and 2 ("yz", which says otherwise of 1@2 than "x" and is dropped whole once the
+/// import has woken "x"), and a text of peer 3 after 2@2. Every operation of the update is ready
+/// in order, so none is looked at again as it is integrated, until one is dropped: then 2@2 is
+/// not there, and the text of peer 3 waits for it, as it does when "yz" never came.
+#[test]
+fn what_an_input_drops_a_later_operation_of_it_waits_for() {
+    let mut waits = Raw::new(&[2]);
+    waits.text_after(2, 1, 2, Some(pid(2, 0)), "x");
+    let mut update = Raw::new(&[2, 3]);
+    update.text(2, 0, 1, "a");
+    update.text_after(2, 1, 2, Some(pid(2, 0)), "yz"); // 1..3@2, over 1@2
+    update.text_after(3, 0, 4, Some(pid(2, 2)), "q"); // after 2@2
+    let mut x = new_doc(9);
+    x.import(&waits.bytes(b"RTCU")).unwrap();
+    assert_eq!(x.pending().ops, 1);
+    let imported = x.import(&update.bytes(b"RTCU")).unwrap();
+    x.check_invariants().unwrap();
+    assert_eq!(x.text(), "ax");
+    assert_eq!(
+        x.version().get(PeerId::new(2).unwrap()),
+        2,
+        "\"yz\" is dropped"
+    );
+    assert_eq!(x.version().get(PeerId::new(3).unwrap()), 0, "\"q\" waits");
+    assert_eq!((imported.integrated, x.pending().ops), (2, 1));
+    // The same without "yz": the same replica.
+    let mut without = Raw::new(&[2, 3]);
+    without.text(2, 0, 1, "a");
+    without.text_after(3, 0, 4, Some(pid(2, 2)), "q");
+    let mut y = new_doc(9);
+    y.import(&waits.bytes(b"RTCU")).unwrap();
+    y.import(&without.bytes(b"RTCU")).unwrap();
+    y.check_invariants().unwrap();
+    assert_eq!(
+        (x.text(), x.digest(), x.version(), x.pending()),
+        (y.text(), y.digest(), y.version(), y.pending())
+    );
+    // 2@2 from the writer of "x" brings "q" in.
+    let mut then = Raw::new(&[2]);
+    then.text_after(2, 2, 3, Some(pid(2, 1)), "w");
+    x.import(&then.bytes(b"RTCU")).unwrap();
+    x.check_invariants().unwrap();
+    assert_eq!((x.text().as_str(), x.pending().ops), ("axwq", 0));
+    loads_whole(&x.snapshot());
+}
+
 /// An update (not a snapshot) given to `Doc::from_snapshot` was read as a snapshot is, its
 /// waiting operations compared with nothing: an update with two operations of one id that both
 /// wait was loaded, where `import` refuses it whole. Found by the `snapshot` target, which loads
