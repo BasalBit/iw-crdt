@@ -218,9 +218,9 @@ a replica writes):
   moves, the `Head` of one of the move's own counters, that head before it, and something else
   that waited, was loaded with both: the move, planned as waiting (it waits for an id it takes
   itself) and so compared with nothing, was integrated over the head's counter once the head made
-  it ready, and the replica held two operations of one id (a `debug_assert` in a debug build). It is now compared as an operation
-  that waited is, and dropped whole when it differs from the one of its id (FORMAT.md, "One
-  operation an id"), as it is when the two come one by one. `import` of a crafted snapshot, and
+  it ready, and the replica held two operations of one id (a `debug_assert` in a debug build).
+  It is now compared as an operation that waited is, and dropped whole when it differs from the
+  one of its id (FORMAT.md, "One operation an id"), as it is when the two come one by one. `import` of a crafted snapshot, and
   `import_batch` with one, reached it too; a snapshot a replica writes never holds it.
 - **An operation that waited, woken by an import, no longer lets a later operation of that
   input be integrated over its counters.** An update whose operations were all ready in order
@@ -240,5 +240,8 @@ a replica writes):
   sections records a `Reset` and the changes after it go on being recorded, so an editor that
   read the document again at the `Reset` and then applied what follows it applied that twice;
   found by the `session` target's check of the change sets).
+- `fuzz/` (not part of the crate): six coverage-guided fuzz targets (cargo-fuzz), the seed corpora
+  they start from, tools to replay, cut down and measure their inputs, and a CI job that runs each
+  target for five minutes once a week (README, "Status" and "Building and testing").
 
 Known limits are in the README ("Limits").

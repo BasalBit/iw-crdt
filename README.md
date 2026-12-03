@@ -286,13 +286,40 @@ What was tested, and how:
   crate and adds about 20 bytes to a snapshot.
 - **Hostile input**: an hour of crafted and mutated updates imported as a server receives them
   (567 million inputs, behind the editor): no panic, at most 1.3 MB held for one input.
+- **Coverage-guided fuzzing** (`fuzz/`: cargo-fuzz and libFuzzer on nightly, debug assertions and
+  overflow checks on; 2026-12-03): six targets, each holding what it can. Bytes imported as an
+  update into an empty replica, one with history and a server's with tight limits; several updates
+  as one batch, in two orders; bytes as a snapshot, its checksum made right too; what a server reads
+  first (`update_info`, version vectors, cursors); whole sessions of three replicas read from the
+  fuzzer's bytes (every operation of the API, delivery late, repeated, partial and in batches,
+  reloads, cursors, the read API); honest updates mutated where they were meant to go. Refused input
+  changes nothing; taken, the invariants hold, the change sets give the text, a snapshot loads back
+  to the same bytes, the same input again changes nothing, replicas that have everything show the
+  same, memory is held in proportion (and is coverage too: the fuzzer looks for inputs that hold
+  more for their size), nothing leaks. 6.9 hours on 12 cores (83 core-hours), 1.29 billion
+  executions: `small_decoders` 552 million, `snapshot` 452 million, `import_update` 168 million,
+  `mutated_session` 71 million, `import_batch` 38 million, `session` 7.8 million. Line coverage
+  of `src/` by all targets: 93.4 % (84.3 % from the seed corpora alone; `codec.rs` 97.8 %,
+  `sync.rs` 98.0 %, `integrate.rs` 95.6 %, `sections.rs` 93.4 %, `labels.rs` 98.5 %, `undo.rs`
+  95.1 %, `oplog.rs` 98.3 %, `pending.rs` 93.4 %, `cursor.rs` 91.3 %, `registers.rs` 84.9 %). It
+  found three faults, all with crafted input, fixed on 2026-12-03 (CHANGELOG): an operation
+  integrated over the counters of another of its id, two ways (a snapshot whose move waited for an
+  id it takes itself; an update after an operation it woke), and an update given to
+  `Doc::from_snapshot` read as a snapshot; and that `Change::Reset` did not say it stands for the
+  changes after it. No other panic, no timeout (those it reported came while the machine slept or
+  stalled; each such input takes under 0.2 s), no leak. Of the inputs the byte targets kept (their
+  corpora), imported or loaded in a release build: beyond the 95 KB of tables a replica makes at its
+  first operation, at most 33 bytes held a byte of input (inputs of 1 KB or more; change sets not
+  taken yet are bounded by `Limits::max_change_bytes`), and at most 1.5 ms. Not reached, by the
+  fuzzer or by the crate's own tests: an undo's repair of the registers another undo left
+  (`left_behind` in `src/registers.rs`).
 - **Where**: macOS (arm64) by its author, on rustc 1.88.0 (`rust-version`), 1.89.0 and 1.97.1, clippy
   on 1.97.1 and 1.99.1; and CI (`.github/workflows/ci.yml`): the tests on stable and 1.88.0, clippy,
-  rustdoc and rustfmt, on Linux and macOS at every push, and the long runs and measurements in release
-  once a week on fresh seeds (its first weekly run, 2026-11-30, failed on the one long test known to
-  fail then, moves into one gap, which the change of 2026-12-01 fixed).
-- **Not done**: a fuzzer with coverage guidance (the mutated-input tests are random), a second
-  implementation of FORMAT.md, use by anyone but its author, an audit.
+  rustdoc and rustfmt, on Linux and macOS at every push, and once a week the long runs and
+  measurements in release on fresh seeds (its first weekly run, 2026-11-30, failed on the one long
+  test known to fail then, moves into one gap, which the change of 2026-12-01 fixed) and each fuzz
+  target for five minutes.
+- **Not done**: a second implementation of FORMAT.md, use by anyone but its author, an audit.
 
 ## Where it comes from
 
@@ -314,7 +341,27 @@ cargo run --example perf --release                # rough timings on a book-size
 cargo clippy --all-targets -- -D warnings && cargo fmt --check
 ```
 
+The fuzz targets (`fuzz/`, a workspace of its own and not part of the crate) need nightly and
+cargo-fuzz (`cargo install cargo-fuzz`). `-s none`: no sanitizer (the crate has no unsafe code);
+`-a`: debug assertions and overflow checks.
+
+```bash
+cargo run --release --manifest-path fuzz/Cargo.toml --example seeds -- fuzz/corpus  # seed corpora
+cargo +nightly fuzz list                                         # the six targets
+cargo +nightly fuzz run -s none -a session -- -max_len=8192      # one target, until stopped
+cargo +nightly fuzz run -s none -a import_update -- -max_len=16384 -dict=fuzz/dict/format.dict
+cargo +nightly fuzz run -s none -a snapshot -- -fork=4 -max_len=16384 -dict=fuzz/dict/format.dict
+cargo +nightly fuzz coverage -s none session fuzz/corpus/session # what a corpus reaches
+cargo run --release --manifest-path fuzz/Cargo.toml --example replay -- session fuzz/artifacts/session
+```
+
+`examples/replay.rs` runs inputs through a target without libFuzzer, `minimize_session.rs` cuts a
+failing `session` input down to the steps that fail, `measure.rs` reports what the inputs of a
+corpus cost in memory and time. A failure prints the input's file; `IW_FUZZ_TRACE=1` replays a
+session step by step.
+
 The long runs take their sizes and first seed from the environment (`CRDT_SESSIONS`, `CRDT_SEED`,
 `CRDT_STEPS`, and the others named at each test); a failure prints the seed that replays it. CI
 (`.github/workflows/ci.yml`) runs the tests on stable and on 1.88.0, clippy, rustdoc and rustfmt on
-Linux and macOS at every push and pull request, and the long runs once a week on fresh seeds.
+Linux and macOS at every push and pull request, and once a week the long runs on fresh seeds and each
+fuzz target for five minutes from its seed corpus.
