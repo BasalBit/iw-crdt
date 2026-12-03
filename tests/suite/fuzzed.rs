@@ -117,14 +117,14 @@ impl Raw {
         self.ops.extend([0, 0, 0, 0]); // vv, marks, fields, prefix
     }
     /// A move of `heads` into the gap of `gap`, with no prefix and no origins.
-    fn move_op(&mut self, peer: u64, counter: u64, lamport: u64, heads: &[Id], gap: Id) {
+    fn move_op(&mut self, peer: u64, counter: u64, lamport: u64, heads: &[Id], gap: Option<Id>) {
         self.op(13, peer, counter, lamport);
         Self::vi(&mut self.ops, heads.len() as u64);
         for h in heads {
             self.id(Some(*h));
         }
         Self::vi(&mut self.ops, 0); // prefix
-        self.id(Some(gap));
+        self.id(gap);
         self.id(None);
         self.id(None);
     }
@@ -158,20 +158,20 @@ impl Raw {
     }
 }
 
-/// A snapshot holds a move that takes the counter of a head it names as its gap (it can only
-/// be ready once an operation of its own id is there), and the head before it; something else
-/// of the snapshot waits, so the move is planned as waiting and compared with nothing. Loaded,
-/// the head was integrated and then the move over its counter: a replica with two operations of
-/// one id (`debug_assert` in a debug build; in a release build a document that holds both).
-/// Now the move is dropped whole when it is ready, as an operation that waited and differs from
-/// the one of its id is, and the replica is what the same operations delivered one by one give.
-#[test]
-fn a_waiting_move_over_the_counter_of_its_own_gap_is_dropped() {
+/// A snapshot holds a move that takes the counter of a head it names (as its gap, or as one of
+/// the heads it moves: it can only be ready once an operation of its own id is there), and that
+/// head before it; something else of the snapshot waits, so the move is planned as waiting and
+/// compared with nothing. Loaded, the head was integrated and then the move over its counter: a
+/// replica with two operations of one id (`debug_assert` in a debug build; in a release build a
+/// document that holds both). Now the move is dropped whole when it is ready, as an operation
+/// that waited and differs from the one of its id is, and the replica is what the same
+/// operations delivered one by one give.
+fn a_move_over_a_counter_it_names(heads: &[Id], gap: Option<Id>) {
     let mut r = Raw::new(&[1, 2, 3]);
     r.head(1, 0, 1); // 0@1
-    r.head(1, 1, 2); // 1@1, the gap
+    r.head(1, 1, 2); // 1@1, which the move names
     r.head(2, 0, 3); // 0@2
-    r.move_op(1, 1, 4, &[pid(1, 0), pid(2, 0)], pid(1, 1)); // 1..3@1, over 1@1
+    r.move_op(1, 1, 4, heads, gap); // 1..3@1, over 1@1
     r.text(3, 5, 5, "w"); // waits for 4@3
     let snapshot = r.bytes(b"RTCS");
     let d = Doc::from_snapshot(PeerId::new(9).unwrap(), DocOptions::default(), &snapshot)
@@ -195,11 +195,11 @@ fn a_waiting_move_over_the_counter_of_its_own_gap_is_dropped() {
     // As an update, the head and the move meet in one input: refused whole.
     let update = r.bytes(b"RTCU");
     assert_eq!(new_doc(9).import(&update), Err(Error::Conflict(pid(1, 1))));
-    // One by one: the move waits, and is dropped when the head of its gap comes.
+    // One by one: the move waits, and is dropped when the head of its counter comes.
     let mut first = Raw::new(&[1, 2]);
     first.head(1, 0, 1);
     first.head(2, 0, 3);
-    first.move_op(1, 1, 4, &[pid(1, 0), pid(2, 0)], pid(1, 1));
+    first.move_op(1, 1, 4, heads, gap);
     let mut then = Raw::new(&[1]);
     then.head(1, 1, 2);
     let mut f = new_doc(9);
@@ -220,6 +220,16 @@ fn a_waiting_move_over_the_counter_of_its_own_gap_is_dropped() {
     .unwrap();
     again.check_invariants().unwrap();
     assert_eq!(again.digest(), d.digest());
+}
+
+#[test]
+fn a_waiting_move_over_the_counter_of_its_own_gap_is_dropped() {
+    a_move_over_a_counter_it_names(&[pid(1, 0), pid(2, 0)], Some(pid(1, 1)));
+}
+
+#[test]
+fn a_waiting_move_over_the_counter_of_a_head_it_moves_is_dropped() {
+    a_move_over_a_counter_it_names(&[pid(1, 1), pid(2, 0)], None);
 }
 
 /// The snapshot the fuzzer found (the `snapshot` target, 2026-12-03; minimized, its checksum
