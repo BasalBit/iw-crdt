@@ -186,12 +186,18 @@ fn machine() -> serde_json::Value {
 /// The numbers the repository's README shows: a label, then the workload, case and measure.
 /// An empty measure is the rich text's first one (named after its counts); "A book" takes the
 /// case of the size measured.
-const KEYS: [(&str, &str, &str, &str); 14] = [
+const KEYS: [(&str, &str, &str, &str); 15] = [
     (
-        "automerge-paper: apply 259,778 edits, a transaction each",
+        "automerge-paper: 259,778 edits, a transaction each",
         "Editing traces",
         "automerge-paper",
         "apply, a transaction per edit",
+    ),
+    (
+        "automerge-paper: the same edits in one transaction",
+        "Editing traces",
+        "automerge-paper",
+        "apply, all in one transaction",
     ),
     (
         "automerge-paper: memory held after the edits",
@@ -212,22 +218,22 @@ const KEYS: [(&str, &str, &str, &str); 14] = [
         "snapshot: load, to the text",
     ),
     (
-        "seph-blog1: apply 137,154 edits, a transaction each",
+        "automerge-paper: every update imported into a new replica",
         "Editing traces",
-        "seph-blog1",
-        "apply, a transaction per edit",
+        "automerge-paper",
+        "updates: import into a new replica, to the text",
     ),
     (
-        "friendsforever (2 writers): replay with every update sent",
+        "friendsforever (2 writers): each keystroke made and sent, the other's taken",
         "Concurrent editing traces",
         "friendsforever",
         "replay: each agent's edits, the others' updates as the trace says",
     ),
     (
-        "clownschool (3 writers): replay with every update sent",
+        "friendsforever: a new replica takes those updates one by one",
         "Concurrent editing traces",
-        "clownschool",
-        "replay: each agent's edits, the others' updates as the trace says",
+        "friendsforever",
+        "merge: a new replica takes every update, one by one",
     ),
     (
         "Book of 660,000 words: load the snapshot, to the text",
@@ -247,7 +253,12 @@ const KEYS: [(&str, &str, &str, &str); 14] = [
         "",
         "another's keystroke taken, p99",
     ),
-    ("Rich text: typing and formatting", "Rich text", "", ""),
+    (
+        "Rich text: 130,081 keystrokes and 8,744 marks, a transaction each",
+        "Rich text",
+        "",
+        "",
+    ),
     (
         "Rich text: read the formatted text",
         "Rich text",
