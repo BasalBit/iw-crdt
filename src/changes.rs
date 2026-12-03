@@ -103,9 +103,11 @@ pub enum Change {
         /// The head of the section they are (visible or not).
         head: Id,
     },
-    /// Too much changed to keep (`Limits::max_change_bytes`): anything may
-    /// have another value, read the whole document again. It stands for every
-    /// change not taken yet.
+    /// Too much changed to keep (`Limits::max_change_bytes`), or many sections
+    /// moved at once: anything may have another value, read the whole document
+    /// again. It stands for every change not taken yet, and for every change
+    /// taken with it, also those after it (in its set or in a later one: a move
+    /// of many sections records the changes that follow it): apply none of them.
     Reset,
 }
 

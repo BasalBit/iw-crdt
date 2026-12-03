@@ -222,5 +222,10 @@ a replica writes):
   that waited is, and dropped whole when it differs from the one of its id (FORMAT.md, "One
   operation an id"), as it is when the two come one by one. `import` of a crafted snapshot, and
   `import_batch` with one, reached it too; a snapshot a replica writes never holds it.
+- `Change::Reset` says that it also comes of a move of many sections, and that it stands for
+  every change taken with it, those after it too (documentation only: a move of more than 32
+  sections records a `Reset` and the changes after it go on being recorded, so an editor that
+  read the document again at the `Reset` and then applied what follows it applied that twice;
+  found by the `session` target's check of the change sets).
 
 Known limits are in the README ("Limits").
