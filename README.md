@@ -204,8 +204,8 @@ Each is tested (the crate's `tests/`, which need no other crate).
 - **Time.** An import costs its operations, and one pass over the text its deletions and undos name
   however often they name it (2,000 deletions, or 2,000 undo operations, of a whole document of 80,000
   pieces, 28 KB: 20 ms). Three things cost more than an input's size: **each mark operation visits the
-  pieces it names** (100 marks of a whole document of 80,000 pieces, 2 KB: 0.5 s; marks over staircases of
-  n characters take n times n steps: 50 KB, 0.4 s), **each undo operation reads every register it
+  pieces it names** (100 marks of a whole document of 80,000 pieces, 2 KB: 0.9 s; marks over staircases of
+  n characters take n times n steps: 50 KB, 0.5 s), **each undo operation reads every register it
   turns on or off** (the fields, map entries and sections' places that the choices it names wrote: 50
   undo operations of a move of 16,000 sections, 618 bytes, 0.38 s; a move, its undo and its redo cost
   in proportion to its sections, 16,000 sections: 34, 58 and 56 ms to make, 31, 38 and 43 ms to
@@ -282,8 +282,9 @@ What was tested, and how:
   of the editor's: 39 where words typed into a paragraph that another writer removed show as that
   paragraph, which the editor's undo checks read as an effect of an undo (the editor's rule, not the
   crate's), 7 a mark the check expected on text typed concurrently beside a marked range, 2 the place
-  or the style of one paragraph. On a document of 10,000 paragraphs a move takes about 0.07 ms in the
-  crate and adds about 20 bytes to a snapshot.
+  or the style of one paragraph. On a document of 10,000 paragraphs a move takes about 0.015 ms in the
+  crate (the move, its update and the close of its undo group; 0.07 ms with the editor's own work
+  around it) and adds about 20 bytes to a snapshot.
 - **Hostile input**: an hour of crafted and mutated updates imported as a server receives them
   (567 million inputs, behind the editor): no panic, at most 1.3 MB held for one input.
 - **Coverage-guided fuzzing** (`fuzz/`: cargo-fuzz and libFuzzer on nightly, debug assertions and
@@ -307,7 +308,9 @@ What was tested, and how:
   id it takes itself; an update after an operation it woke), and an update given to
   `Doc::from_snapshot` read as a snapshot; and that `Change::Reset` did not say it stands for the
   changes after it. No other panic, no timeout (those it reported came while the machine slept or
-  stalled; each such input takes under 0.2 s), no leak. Of the inputs the byte targets kept (their
+  stalled; each such input takes under 0.2 s), no leak. The five targets that import ran 30 minutes
+  more each on the last change of 2026-12-03, an import ready in order made as cheap as before those
+  fixes (36 million executions): nothing found. Of the inputs the byte targets kept (their
   corpora), imported or loaded in a release build: beyond the 95 KB of tables a replica makes at its
   first operation, at most 33 bytes held a byte of input (inputs of 1 KB or more; change sets not
   taken yet are bounded by `Limits::max_change_bytes`), and at most 1.5 ms. Not reached, by the
