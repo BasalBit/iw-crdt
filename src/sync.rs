@@ -553,6 +553,14 @@ impl Doc {
             match self.first_missing_of(&op) {
                 Some(id) => self.pending.add(op, id),
                 None => {
+                    // One that waited in the plan, made ready by an operation of its own id
+                    // this input integrated before it (a snapshot's waiting operations are
+                    // compared with nothing), is compared as `wake` compares, and dropped
+                    // whole when it differs: integrated, it would take counters another
+                    // operation has.
+                    if op.id.counter < self.vv_of(op.id.peer) && self.check_known(&op).is_err() {
+                        continue;
+                    }
                     let p = op.id.peer;
                     self.integrate_ready(op);
                     integrated += 1 + self.wake(p);

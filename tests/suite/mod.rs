@@ -4,6 +4,7 @@ mod basic;
 mod changes;
 mod convergence;
 mod copies;
+mod fuzzed;
 mod hostile;
 mod marks;
 mod redo_and_waiting;

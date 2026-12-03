@@ -210,4 +210,17 @@ Fixed (2026-12-03; the format is unchanged, and so is every document shown):
   sections against the document's load). Each undo operation of a move still reads every register it
   turns on or off (README, Limits, "Time").
 
+Fixed (2026-12-03, found by the fuzz targets; the format is unchanged, and so is every document
+a replica writes):
+
+- **An operation of an input that the input itself makes ready is compared before it is
+  integrated.** A crafted snapshot that held a `Move` whose gap was the `Head` of the move's own
+  first counter, that head before it, and something else that waited, was loaded with both: the
+  move, planned as waiting (it waits for an id it takes itself) and so compared with nothing, was
+  integrated over the head's counter once the head made it ready, and the replica held two
+  operations of one id (a `debug_assert` in a debug build). It is now compared as an operation
+  that waited is, and dropped whole when it differs from the one of its id (FORMAT.md, "One
+  operation an id"), as it is when the two come one by one. `import` of a crafted snapshot, and
+  `import_batch` with one, reached it too; a snapshot a replica writes never holds it.
+
 Known limits are in the README ("Limits").
