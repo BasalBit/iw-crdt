@@ -156,7 +156,9 @@ impl Doc {
         let mut d = Doc::new(peer, dec.doc, options);
         let record = d.recording;
         d.recording = false;
-        let r = d.import_ops(dec.ops, ImportPolicy::KeepPending, false);
+        // An update is compared as `import` compares it, its waiting operations too (only a
+        // snapshot's came from several inputs).
+        let r = d.import_ops(dec.ops, ImportPolicy::KeepPending, !dec.snapshot);
         d.recording = record;
         d.current = None;
         d.changes.clear();

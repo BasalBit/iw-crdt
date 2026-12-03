@@ -287,6 +287,43 @@ fn an_operation_woken_by_an_import_keeps_its_counter_from_a_later_one() {
     loads_whole(&x.snapshot());
 }
 
+/// An update (not a snapshot) given to `Doc::from_snapshot` was read as a snapshot is, its
+/// waiting operations compared with nothing: an update with two operations of one id that both
+/// wait was loaded, where `import` refuses it whole. Found by the `snapshot` target, which loads
+/// what it is given and imports it too. Now `from_snapshot` refuses it as `import` does.
+#[test]
+fn an_update_loaded_as_a_snapshot_is_compared_as_an_update() {
+    let mut r = Raw::new(&[2]);
+    r.text(2, 3, 4, "a"); // waits for 2@2
+    r.text(2, 3, 4, "b"); // another operation of the same id, waiting too
+    let update = r.bytes(b"RTCU");
+    let conflict = Err(Error::Conflict(pid(2, 3)));
+    assert_eq!(new_doc(9).import(&update).map(|_| ()), conflict);
+    let loaded = Doc::from_snapshot(PeerId::new(9).unwrap(), DocOptions::default(), &update);
+    assert_eq!(loaded.map(|_| ()), conflict);
+    // A snapshot's waiting operations came from several inputs, and are not compared.
+    let snapshot = r.bytes(b"RTCS");
+    let d = Doc::from_snapshot(PeerId::new(9).unwrap(), DocOptions::default(), &snapshot).unwrap();
+    d.check_invariants().unwrap();
+    assert_eq!(d.pending().ops, 1);
+    // The update the fuzzer found: three deletions of one peer, two of one id, all waiting.
+    assert!(
+        Doc::from_snapshot(
+            PeerId::new(9).unwrap(),
+            DocOptions::default(),
+            &hex(FOUND_UPDATE_AS_SNAPSHOT)
+        )
+        .is_err()
+    );
+}
+
+const FOUND_UPDATE_AS_SNAPSHOT: &[&str] = &[
+    "525443550305000000000000000010026d3201610142046b696e640178056c6576656c07636f6d6d650f07046c696e6b",
+    "03616c1b037372630163156874746a733a2f2f657861046c696e6b6f72672f61016b02656d010a045e6f32640402ffff",
+    "ffff9bff0fffffffffffffff0ffefffbffffffff03030303030303030304030303030303030003030303020303030303",
+    "030303030303030303030001b103002303",
+];
+
 /// The snapshot the fuzzer found (the `snapshot` target, 2026-12-03; minimized, its checksum
 /// made right): a `Move` of two counters (10 and 11 of peer 15) whose gap is 10@15, a `Head`
 /// before it in the list, and operations of another peer that wait.

@@ -230,6 +230,11 @@ a replica writes):
   build; in a release build a replica whose labels of positions were stale). Such an update now
   goes the way the others go, and the later operation is compared and dropped whole when it
   differs, as it is refused when the woken one came before the update.
+- **An update given to `Doc::from_snapshot` is compared as `import` compares it.** It was read
+  as a snapshot is, its waiting operations compared with nothing, so an update with two
+  operations of one id that both wait was loaded where `import` refuses it whole (FORMAT.md, "One
+  operation an id": only a snapshot's waiting operations, which came from several inputs, are not
+  compared).
 - `Change::Reset` says that it also comes of a move of many sections, and that it stands for
   every change taken with it, those after it too (documentation only: a move of more than 32
   sections records a `Reset` and the changes after it go on being recorded, so an editor that
