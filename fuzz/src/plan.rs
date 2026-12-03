@@ -782,6 +782,8 @@ pub struct Run {
     versions: Vec<Vec<VersionVector>>,
     cursors: Vec<(usize, Cursor)>,
     check: bool,
+    /// Steps checked so far.
+    checks: u64,
 }
 
 /// Steps a plan carries out at most (the fuzzer's inputs stay quick).
@@ -808,6 +810,7 @@ impl Run {
             cursors: Vec::new(),
             docs,
             check,
+            checks: 0,
         }
     }
 
@@ -841,8 +844,14 @@ impl Run {
             self.docs[r].take_changes();
             return;
         }
+        self.checks += 1;
         let d = &mut self.docs[r];
-        if let Err(e) = d.check_invariants() {
+        // The invariants after every step while the replica is small, every eighth step once it
+        // is large (they take time in proportion to it, and a large one is reached by many
+        // steps); always at the end.
+        if (d.stats().elements <= 512 || self.checks.is_multiple_of(8))
+            && let Err(e) = d.check_invariants()
+        {
             panic!("replica {r}: {e}");
         }
         if let Err(e) = check::follow(&mut self.mirrors[r], d) {
@@ -1153,8 +1162,14 @@ impl Run {
                 Doc::check_copies_naively,
                 Doc::check_reads_naively,
             ];
-            for check in checks {
-                if let Err(e) = check(d) {
+            // The naive check of marks takes the elements times the mark operations: on the
+            // replicas the fuzzer makes large it would be most of an input's time.
+            let st = d.stats();
+            let naive_marks = st.elements as usize * st.mark_ops <= 200_000;
+            for (k, check) in checks.iter().enumerate() {
+                if (k != 1 || naive_marks)
+                    && let Err(e) = check(d)
+                {
                     panic!("replica {i} at the end: {e}");
                 }
             }
