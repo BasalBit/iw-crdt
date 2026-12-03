@@ -211,7 +211,9 @@ head and the elements after it in the list up to the next head.
 - **Changes**: `Change::Move { from, len, to, head }` for every section the order shown moves (a move, its undo or
   redo, an import of one, a section whose key changed with what it follows), or a `Reset` when many move at once.
 
-**Why it converges.** The list and each gap's list are each a function of their insertions (FugueMax, as for text).
+**Why it converges.** The list and each gap's list are each a function of their insertions (FugueMax, as for text;
+the labels that keep their orders in memory are a replica's own and are only compared, never written or read as
+values).
 Which elements are heads is in their operations, and every head delimits, so each section's run is a function of the
 list and the heads. A key is the value of a register, a function of the set by the register rule, or the initial or
 derived key, a function of the list, the undo counts and the key of the section it was cut from (the section that
@@ -290,7 +292,16 @@ visits the copies made of it.
   translation. The list's own order is needed only where the scan of an insertion compares its origins: while no section
   has left its place in the list the rope is the list; when one first does, every section gets an order-maintenance
   label in the list's order (`ListOrder`), and a place in the list is a section's label and an element's offset in its
-  section. Each gap's positions are a small list with their indices; the key of every head that has positions is kept
+  section. Each gap's positions are a list in its order with a label each, so two positions compare in O(1) and a
+  move's scan starts right after its left origin. Both kinds of labels are kept the same way (`labels.rs`): a new item
+  takes a label between its neighbours'; where there is no room, the smallest aligned range of labels around it that
+  is sparse enough is labelled again evenly (Bender, Cole, Demaine, Farach-Colton and Zito, "Two simplified algorithms
+  for maintaining order in a list", 2002: O(log n) items labelled again per insertion, amortized; 8 to 13 for runs of
+  10,000 to 640,000 insertions at one place), a list that grows at one end takes labels a fixed step apart there, and
+  an insertion of as many items as the list holds, or more, labels the whole list anew. So moves into one gap, each
+  before the last one, and sections made one after another at one place cost in proportion to them (with an index per
+  position, a move put before the others renumbered every one after it, and a section labelled when there was no room
+  labelled every section again: both the square of their number). The key of every head that has positions is kept
   (`Sections::keys`), recomputed at every settle for the sections whose keys may have changed (a write of their place
   registers, an undo that turns a choice, a back or a head's insertion, a new head, an aborted transaction), with the
   undone heads cut from text whose keys may be derived from one of them, and so on (`Sections::off_cut`, the heads
@@ -305,10 +316,14 @@ visits the copies made of it.
   out of the rope and put in by a binary search over the sections by key (O(log S) comparisons of O(depth) each),
   so a move costs its sections' pieces and a few searches, not a pass over the document; past 32 sections at once
   (a snapshot loaded) the whole order is checked and made anew. `check_invariants` computes every key from the
-  registers and the list again and holds the order shown against it.
+  registers and the list again and holds the order shown against it, and makes every gap's list again from the moves
+  that have positions, in the order they were integrated, by FORMAT.md's scan written literally over a plain list with
+  indices, and holds the labelled lists against it.
 - **Undo counts** are ranges per peer. **Deletions** are a count a piece. An import notes both and settles
   them once at its end (`Doc::settle`): nothing of an integration reads visibility, so an import costs its
-  operations and one pass over what they name, however often.
+  operations and one pass over the text they name, however often. An undo of registers' choices reads each
+  register it turns on or off when it is integrated (its value before and after, to tell what changed), so
+  each undo operation costs the registers it names (a set keeps the list of them in proportion to them).
 - **What waits** (`pending.rs`) is kept by the id each lacks first, and woken when that is integrated, by an import or
   a local edit. What may wait is weighed by the memory it takes.
 - **Changes** (`changes.rs`) are a sequential delta, one set a transaction, undo, redo or import; past

@@ -156,8 +156,8 @@ Each is tested (the crate's `tests/`, which need no other crate).
    exported. No input makes the decoder or the import panic, or a replica hold memory out of
    proportion to it: at most about 50 bytes a byte of it in the worst shapes known (every other character
    of a text turned off, an operation each of twenty thousand peers, marks over staircases of a run),
-   and for a move of many sections about 400 to 600 bytes a section it names (its place register, its key,
-   its position; a section is named in two bytes or more, so up to about 250 bytes a byte of such a move),
+   and for a move of many sections about 400 to 650 bytes a section it names (its place register, its key,
+   its position; a section is named in two bytes or more, so up to about 300 bytes a byte of such a move),
    beside about a megabyte whatever the input. A move's prefix is kept once, whatever the number of its
    sections. What a replica took it can load again, with the limits it had.
 
@@ -201,17 +201,23 @@ Each is tested (the crate's `tests/`, which need no other crate).
 - **A writer can push the clock**: an operation with a Lamport time at the end (2^53 - 1) is valid, and
   from then on writes of different peers to one register tie (the larger peer id wins; a peer's own
   follow each other). `Limits::max_lamport_ahead` lets a server refuse it.
-- **Time.** An import costs its operations, and one pass over what its deletions and undos name
+- **Time.** An import costs its operations, and one pass over the text its deletions and undos name
   however often they name it (2,000 deletions, or 2,000 undo operations, of a whole document of 80,000
-  pieces, 28 KB: 20 ms). Two things cost more than an input's size: **each mark operation visits the
+  pieces, 28 KB: 20 ms). Three things cost more than an input's size: **each mark operation visits the
   pieces it names** (100 marks of a whole document of 80,000 pieces, 2 KB: 0.5 s; marks over staircases of
-  n characters take n times n steps: 50 KB, 0.4 s), and
+  n characters take n times n steps: 50 KB, 0.4 s), **each undo operation reads every register it
+  turns on or off** (the fields, map entries and sections' places that the choices it names wrote: 50
+  undo operations of a move of 16,000 sections, 618 bytes, 0.38 s; a move, its undo and its redo cost
+  in proportion to its sections, 16,000 sections: 34, 58 and 56 ms to make, 31, 38 and 43 ms to
+  import), and
   **insertions at one place at the same time** are compared with each other: two histories of n and m
   insertions, each before the last one, merge in n times m steps (3,000 and 3,000: 55 ms; 20,000 and
   20,000: 4 s; forwards, as people type, 28 ms), and n writers' first characters in n times n (20,000:
-  3 s). **Moves into one gap** keep a list of positions with their indices: each move put before the
-  others there is a pass over that list (10,000 crafted moves into one gap, each before the last one,
-  150 KB: 0.7 s; 20,000: 3 s; appended at its end: 0.05 s). **A move of more than 32 sections** places
+  3 s); **moves into one gap at the same time** likewise (n crafted moves with the same origins, none
+  having seen another: n times n steps; 10,000: 0.3 s, 20,000: 1.7 s). One after another, wherever they
+  go in the gap, moves cost in proportion to them (20,000 crafted moves into one gap, each before the
+  last one, 0.3 MB: 13 ms at its start, 33 ms in its middle; 160,000: 0.11 s and 0.34 s), and so do
+  sections made one after another at one place (40,000: 0.17 s). **A move of more than 32 sections** places
   every section of the document again, about what a load of the document costs (a move of every
   section of a document of 16,000 sections, 61 KB: 26 ms; of 128,000 sections, 0.5 MB: 0.6 s, where
   its load takes 0.34 s): the sequence numbers its leaves again at every split of one, which grows as
@@ -268,19 +274,23 @@ What was tested, and how:
   release). The longer runs (`--ignored`, in release) are the same sessions by the tens of
   thousands, and measurements.
 - **Behind an editor**: an editor's document model (paragraphs, headings, lists, images,
-  comment threads, settings) kept in one document of this crate, with moves, splits and joins,
-  judged by random sessions of three replicas (50 actions each, late, repeated and partial
-  delivery, reloads from snapshots, relays) against what the writers did and what undo is to do.
-  Before sections, in the last run of 100,000 sessions, no replicas diverged and no character, block
-  or order was lost; 14 sessions failed a check, 13 of them a mark the check expected on text typed
-  concurrently beside a marked range (next to a line break, an embed or a deleted character of it),
-  1 a redo that deleted again text another writer had brought back. With sections, every paragraph
-  of that editor moves as a section: on a document of 10,000 paragraphs a move takes about 0.1 ms
-  in the crate and the update is about 40 bytes.
+  comment threads, settings) kept in one document of this crate, every paragraph a section that
+  moves as itself, with splits and joins, judged by random sessions of three replicas (50 actions
+  each, late, repeated and partial delivery, reloads from snapshots, relays) against what the writers
+  did and what undo is to do. In the last run of 100,000 sessions (on the crate of 2026-11-28), no
+  replicas diverged and no character, block or order was lost or doubled; 48 sessions failed a check
+  of the editor's: 39 where words typed into a paragraph that another writer removed show as that
+  paragraph, which the editor's undo checks read as an effect of an undo (the editor's rule, not the
+  crate's), 7 a mark the check expected on text typed concurrently beside a marked range, 2 the place
+  or the style of one paragraph. On a document of 10,000 paragraphs a move takes about 0.07 ms in the
+  crate and adds about 20 bytes to a snapshot.
 - **Hostile input**: an hour of crafted and mutated updates imported as a server receives them
-  (311 million inputs): no panic, memory bounded.
-- **Where**: macOS (arm64) only; the tests on rustc 1.88.0 (`rust-version`), 1.89.0 and 1.97.1,
-  clippy on 1.97.1 and 1.99.1. `.github/workflows/ci.yml` adds Linux; it has not run yet.
+  (567 million inputs, behind the editor): no panic, at most 1.3 MB held for one input.
+- **Where**: macOS (arm64) by its author, on rustc 1.88.0 (`rust-version`), 1.89.0 and 1.97.1, clippy
+  on 1.97.1 and 1.99.1; and CI (`.github/workflows/ci.yml`): the tests on stable and 1.88.0, clippy,
+  rustdoc and rustfmt, on Linux and macOS at every push, and the long runs and measurements in release
+  once a week on fresh seeds (its first weekly run, 2026-11-30, failed on the one long test known to
+  fail then, moves into one gap, which the change of 2026-12-01 fixed).
 - **Not done**: a fuzzer with coverage guidance (the mutated-input tests are random), a second
   implementation of FORMAT.md, use by anyone but its author, an audit.
 

@@ -175,4 +175,39 @@ Fixed (2026-11-29; the format is unchanged):
   test, run with the long runs). The checks they replace let a decoding of a move in the square of
   its heads pass, and a write after a deleted head in the square of the writes.
 
+Fixed (2026-12-01; the format is unchanged, and so is every document shown):
+
+- **Moves into one gap, one after another, cost in proportion to them.** A position was an index in
+  its gap's list, and a move put before the others there renumbered every position after it: 10,000
+  crafted moves into one gap, each before the last one, took 0.58 s in a release build and 20,000
+  took 2.4 s (10,000 took 10.8 s in a debug build). Positions now have labels that ascend with the
+  list, labelled again a few at a time where there is no room (order maintenance, `labels.rs`):
+  0.006 s and 0.013 s (0.08 s in debug), growing in proportion up to 160,000 moves (0.11 s), at the
+  start of a gap, in its middle or at its end (moves appended at its end, as fast before, take 1.1 to
+  1.25 times as long as they did). Moves into one gap at the same time (with the same
+  origins) are still compared with each other, as concurrent insertions at one place are.
+- **Sections made one after another at one place cost in proportion to them**, once a section has
+  left its place in the list: the list's order of sections labelled every section again whenever a
+  new one found no room between two labels, which a run of Enter at one place did every 32 sections
+  (40,000 in a document of three sections: 1.25 s in release, now 0.17 s; 20,000 in a document of
+  20,000 sections: 0.97 s, now 0.1 s). The same labels as positions.
+- `check_invariants` makes every gap's list again from scratch (FORMAT.md's scan over a plain list
+  with indices) and holds the labelled lists against it.
+- A move of many sections holds about 2 % more than before: 627 bytes a section it names (it was
+  616), 623 into a gap that has positions (it was 613).
+
+Fixed (2026-12-03; the format is unchanged, and so is every document shown):
+
+- **A writer's move of many sections, and every undo and redo of one, cost in proportion to the
+  sections.** 2026-11-29's fix held for the import of a move only: the writer looked each head up
+  among those it had taken already (a scan of a list for each head), and an undo or a redo of a move,
+  the writer's and its import alike, looked each register of the move up among those it had listed (a
+  scan for each section). A move of 16,000 sections took 102 ms to make and 189 ms to undo in a
+  release build, the other replica 169 ms to import the undo (each growing as the sections to the
+  power 1.55 to 1.72), and 50 crafted undo operations of 618 bytes of such a move took 6.9 s to import
+  (growth 1.89). Sets in both places: 34 ms, 58 ms, 38 ms and 0.38 s (growth 1.1 to 1.3). Two tests
+  in release hold it, and one holds 2026-11-29's order of the cuts (a move of every section of 64,000
+  sections against the document's load). Each undo operation of a move still reads every register it
+  turns on or off (README, Limits, "Time").
+
 Known limits are in the README ("Limits").

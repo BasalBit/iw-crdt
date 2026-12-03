@@ -440,7 +440,10 @@ impl Doc {
     /// The registers the choices of peer `q` in counters `ranges` write: what an undo
     /// operation over them may change (a back stands by a choice of its own register).
     pub(crate) fn registers_of(&self, q: u32, ranges: &[(u64, u64)]) -> Vec<RegKey> {
+        // (In the order first named; a set beside the list keeps an undo of a move of many
+        // sections in time in proportion to its registers.)
         let mut out: Vec<RegKey> = Vec::new();
+        let mut seen: HashSet<RegKey> = HashSet::new();
         for &(a, b) in ranges {
             for r in self.log.range(q, a, b) {
                 let op = self.log.get(r);
@@ -452,7 +455,7 @@ impl Doc {
                         | Body::KeyBack { .. }
                 ) {
                     for k in self.regs_of(r) {
-                        if !out.contains(&k) {
+                        if seen.insert(k.clone()) {
                             out.push(k);
                         }
                     }

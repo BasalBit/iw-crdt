@@ -19,11 +19,12 @@
 //! offset in its section (`LPos`).
 
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 
 use crate::changes::Change;
 use crate::doc::Doc;
 use crate::id::Id;
+use crate::labels::Labels;
 use crate::op::{Body, Prefix, no_prefix};
 use crate::registers::RegKey;
 use crate::rope::{M, Piece};
@@ -104,53 +105,42 @@ pub(crate) type LPos = (u64, u64);
 /// The end of the list.
 pub(crate) const LEND: LPos = (u64::MAX, 0);
 
-/// The step between the labels of sections given anew.
-const STEP: u64 = 1 << 32;
-
 /// Past so many sections to place again at once, the whole order is checked and made anew.
 const MANY: usize = 32;
 
-/// The order of the sections in the list: a label per head, ascending in the list's order.
+/// The order of the sections in the list: a label per head, ascending in the list's order
+/// (`Labels`: a head made anywhere, also one after another at one place, labels a few others
+/// again, never every head).
 #[derive(Clone, Debug, Default)]
 pub(crate) struct ListOrder {
     pub label: HashMap<HeadRef, u64>,
-    pub by_label: BTreeMap<u64, HeadRef>,
+    pub by_label: Labels<HeadRef>,
 }
 
 impl ListOrder {
-    fn put(&mut self, h: HeadRef, l: u64) {
-        self.label.insert(h, l);
-        self.by_label.insert(l, h);
+    /// The heads in the list's order.
+    fn of(heads: &[HeadRef]) -> ListOrder {
+        let mut o = ListOrder::default();
+        let label = &mut o.label;
+        o.by_label.insert_after(None, heads, |h, l| {
+            label.insert(h, l);
+        });
+        o
     }
 
     fn remove(&mut self, h: HeadRef) {
         if let Some(l) = self.label.remove(&h) {
-            self.by_label.remove(&l);
+            self.by_label.remove(l);
         }
     }
 
-    /// Gives `h` a label right after `prev` (`None`: the first section), labelling all again
-    /// with even steps when there is no room.
+    /// Gives `h` a label right after `prev` (`None`: the first section).
     fn insert_after(&mut self, prev: Option<HeadRef>, h: HeadRef) {
-        let lo = prev.and_then(|p| self.label.get(&p).copied()).unwrap_or(0);
-        let hi = self.by_label.range(lo + 1..).next().map(|(l, _)| *l);
-        let l = match hi {
-            None => lo.checked_add(STEP).filter(|l| *l < u64::MAX),
-            Some(hi) => (hi - lo >= 2).then(|| lo + (hi - lo) / 2),
-        };
-        match l {
-            Some(l) => self.put(h, l),
-            None => {
-                let mut all: Vec<HeadRef> = self.by_label.values().copied().collect();
-                let at = prev.map_or(0, |p| all.iter().position(|x| *x == p).map_or(0, |i| i + 1));
-                all.insert(at, h);
-                self.label.clear();
-                self.by_label.clear();
-                for (i, x) in all.into_iter().enumerate() {
-                    self.put(x, (i as u64 + 1) * STEP);
-                }
-            }
-        }
+        let lo = prev.and_then(|p| self.label.get(&p).copied());
+        let label = &mut self.label;
+        self.by_label.insert_after(lo, &[h], |x, l| {
+            label.insert(x, l);
+        });
     }
 }
 
@@ -170,10 +160,12 @@ pub(crate) struct Sections {
     pub order: Option<Box<ListOrder>>,
     /// The positions of the key each head shows, where there are any (absent: none).
     pub keys: HashMap<HeadRef, KeyPrefix>,
-    /// The positions of each gap, in the order of their list.
-    pub gaps: HashMap<Gap, Vec<PosEntry>>,
-    /// Every position (peer index, counter): its gap and its index in the gap's list.
-    pub positions: HashMap<HeadRef, (Gap, u32)>,
+    /// The positions of each gap, in the order of their list, each under a label that ascends
+    /// with it (`Labels`: a position put anywhere labels a few others again, never the whole
+    /// list, so that moves into one gap, each before the last one, cost in proportion to them).
+    pub gaps: HashMap<Gap, Labels<PosEntry>>,
+    /// Every position (peer index, counter): its gap and its label in the gap's list.
+    pub positions: HashMap<HeadRef, (Gap, u64)>,
     /// Heads whose sections may have to be placed again (their keys changed, or they are new).
     pub dirty: Vec<HeadRef>,
     /// The heads whose insertion is off and that were cut from a section's text: those whose
@@ -192,8 +184,8 @@ pub(crate) struct Sections {
 }
 
 /// A component of a key, as it compares: (the label of its gap or head; past every label for
-/// the end, 0 for a position and 1 for a head, the index of a position in its gap's list).
-type Comp = (u64, u8, u32);
+/// the end, 0 for a position and 1 for a head, the label of a position in its gap's list).
+type Comp = (u64, u8, u64);
 
 /// Where a move puts its sections.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -292,8 +284,8 @@ impl Doc {
     pub(crate) fn list_next_section(&self, sec: Option<HeadRef>) -> Option<HeadRef> {
         match &self.sections.order {
             Some(o) => {
-                let l = sec.map_or(0, |h| o.label.get(&h).copied().unwrap_or(u64::MAX - 1));
-                o.by_label.range(l + 1..).next().map(|(_, h)| *h)
+                let l = sec.map_or(0, |h| o.label.get(&h).copied().unwrap_or(u64::MAX));
+                o.by_label.after(l).next().map(|(_, h)| h)
             }
             None => self.nth_head(self.rank_after(sec)),
         }
@@ -364,10 +356,7 @@ impl Doc {
     }
 
     fn section_by_label(&self, l: u64) -> Option<HeadRef> {
-        self.sections
-            .order
-            .as_ref()
-            .and_then(|o| o.by_label.get(&l).copied())
+        self.sections.order.as_ref().and_then(|o| o.by_label.get(l))
     }
 
     /// `lp` if it is an element's place; the start of the next section in the list when it is
@@ -480,9 +469,9 @@ impl Doc {
             // before it in the list.
             let o = self.sections.order.as_ref().expect("checked");
             let before = if dest == LEND {
-                o.by_label.values().next_back().copied()
+                o.by_label.last().map(|(_, h)| h)
             } else {
-                o.by_label.range(1..dest.0).next_back().map(|(_, h)| *h)
+                o.by_label.before(dest.0).map(|(_, h)| h)
             };
             self.rope_end_of(before)
         };
@@ -568,7 +557,7 @@ impl Doc {
         match &self.sections.order {
             Some(o) => {
                 let l = *o.label.get(&h)?;
-                Some(o.by_label.range(..l).next_back().map(|(_, x)| *x))
+                Some(o.by_label.before(l).map(|(_, x)| x))
             }
             None => {
                 let r = self.head_rank(h)?;
@@ -732,12 +721,12 @@ impl Doc {
     fn comp_of_pos(&self, id: Id) -> Comp {
         let q = self.known_peer(id.peer).unwrap_or(u32::MAX);
         match self.sections.positions.get(&(q, id.counter)) {
-            Some((gap, i)) => {
+            Some((gap, at)) => {
                 let l = match gap {
                     None => u64::MAX,
                     Some(g) => self.label_of(Some(*g)),
                 };
-                (l, 0, *i)
+                (l, 0, *at)
             }
             // (A key names positions that exist: none else is ever a key.)
             None => (0, 0, 0),
@@ -950,14 +939,9 @@ impl Doc {
 
     /// The list's order from the rope, which is the list until a section leaves its place.
     fn build_list_order(&mut self) {
-        let mut o = ListOrder::default();
         let n = self.rope.total().heads;
-        for k in 0..n {
-            if let Some(h) = self.nth_head(k) {
-                o.put(h, (k + 1) * STEP);
-            }
-        }
-        self.sections.order = Some(Box::new(o));
+        let heads: Vec<HeadRef> = (0..n).filter_map(|k| self.nth_head(k)).collect();
+        self.sections.order = Some(Box::new(ListOrder::of(&heads)));
     }
 
     /// The section shown at a rank nearest to `k` within `lo .. hi` that is settled (not
@@ -1135,11 +1119,11 @@ impl Doc {
 
     // ----- positions --------------------------------------------------------------------
 
-    /// The index of position `id` in the list of `gap` (`None`: it is no position of it).
-    pub(crate) fn pos_index(&self, gap: Gap, id: Id) -> Option<u32> {
+    /// The label of position `id` in the list of `gap` (`None`: it is no position of it).
+    pub(crate) fn pos_label(&self, gap: Gap, id: Id) -> Option<u64> {
         let q = self.known_peer(id.peer)?;
         match self.sections.positions.get(&(q, id.counter)) {
-            Some((g, i)) if *g == gap => Some(*i),
+            Some((g, at)) if *g == gap => Some(*at),
             _ => None,
         }
     }
@@ -1159,6 +1143,13 @@ impl Doc {
     /// Inserts the positions of move `rec` into its gap's list (FugueMax's scan, FORMAT.md, over
     /// that list). `false`: they do not exist (origins that are no positions of the gap, or that
     /// no writer makes).
+    ///
+    /// The scan compares places in the list by their labels, which ascend with the list, as
+    /// FORMAT.md compares indices: an origin that is none (or no position of the gap) is 0, before
+    /// every label, as a left origin and `u64::MAX`, past every label, as a right one. It starts
+    /// right after `left` and visits what lies between the two origins (what is concurrent), so
+    /// a move put before the first position of a gap, or after its last, costs a few steps
+    /// however long the list is.
     pub(crate) fn place_positions(&mut self, gap: Gap, rec: u32) -> bool {
         let op = self.log.get(rec);
         let (id, k) = (op.id, op.len);
@@ -1166,82 +1157,78 @@ impl Doc {
             return false;
         };
         let (left, right) = (*left, *right);
-        let list_len = self.sections.gaps.get(&gap).map_or(0, |v| v.len());
-        let idx = |d: &Doc, o: Option<Id>| -> Option<Option<u32>> {
-            match o {
-                None => Some(None),
-                Some(o) => d.pos_index(gap, o).map(Some),
-            }
+        let at_left = |d: &Doc, o: Option<Id>| o.and_then(|o| d.pos_label(gap, o)).unwrap_or(0);
+        let at_right =
+            |d: &Doc, o: Option<Id>| o.and_then(|o| d.pos_label(gap, o)).unwrap_or(u64::MAX);
+        let l = match left {
+            None => 0,
+            Some(o) => match self.pos_label(gap, o) {
+                Some(x) => x,
+                None => return false,
+            },
         };
-        let (Some(li), Some(ri)) = (idx(self, left), idx(self, right)) else {
-            return false;
+        let r = match right {
+            None => u64::MAX,
+            Some(o) => match self.pos_label(gap, o) {
+                Some(x) => x,
+                None => return false,
+            },
         };
-        let l: i64 = li.map_or(-1, |x| x as i64);
-        let r: u64 = ri.map_or(list_len as u64, |x| x as u64);
-        if l >= r as i64 {
-            return false;
-        }
-        // (Taken out of its map while it is read, not copied; put back below, the move's
-        // positions in it, whatever is decided.)
-        let mut list = self.sections.gaps.remove(&gap).unwrap_or_default();
-        let index_of = |o: Option<Id>, end: u64| -> i64 {
-            match o.and_then(|o| self.pos_index(gap, o)) {
-                Some(i) => i as i64,
-                None => end as i64,
-            }
-        };
-        // Origins no writer makes: the right origin's own left origin, or the left origin's own
-        // right origin, strictly between the two.
-        let without_effect = ri.is_some_and(|ri| {
-            let ol = match list[ri as usize].left {
-                None => -1,
-                Some(o) => self.pos_index(gap, o).map_or(-1, |x| x as i64),
-            };
-            ol > l && (ol as u64) < r
-        }) || li.is_some_and(|li| {
-            let or = index_of(list[li as usize].right, list_len as u64);
-            or > l && (or as u64) < r
-        });
-        if without_effect {
-            if !list.is_empty() {
-                self.sections.gaps.insert(gap, list);
-            }
+        if l >= r {
             return false;
         }
-        // The scan.
-        let mut dest = (l + 1) as usize;
-        let mut scanning = false;
-        let mut j = (l + 1) as usize;
-        loop {
-            if !scanning {
-                dest = j;
+        let dest = {
+            let empty = Labels::default();
+            let list = self.sections.gaps.get(&gap).unwrap_or(&empty);
+            // Origins no writer makes: the right origin's own left origin, or the left origin's
+            // own right origin, strictly between the two.
+            let entry = |at: u64| list.get(at).expect("a position of the gap");
+            let without_effect = right.is_some_and(|_| {
+                let ol = at_left(self, entry(r).left);
+                ol > l && ol < r
+            }) || left.is_some_and(|_| {
+                let or = at_right(self, entry(l).right);
+                or > l && or < r
+            });
+            if without_effect {
+                return false;
             }
-            if j >= list.len() || j as u64 >= r {
-                break;
-            }
-            let o = &list[j];
-            let ol: i64 = match o.left {
-                None => -1,
-                Some(x) => self.pos_index(gap, x).map_or(-1, |x| x as i64),
-            };
-            let or: i64 = index_of(o.right, list_len as u64);
-            if ol < l {
-                break;
-            }
-            if ol == l {
-                if or < r as i64 {
-                    scanning = true;
-                } else if or == r as i64 {
-                    if (id.peer, id.counter) < (o.id.peer, o.id.counter) {
-                        break;
-                    }
-                    scanning = false;
-                } else {
-                    scanning = false;
+            // The scan, from right after `left`: `dest` is the position the new ones go right
+            // after (`None`: first), `prev` the one before the position looked at.
+            let mut dest = (l > 0).then_some(l);
+            let mut prev = dest;
+            let mut scanning = false;
+            let mut list = list.after(l);
+            loop {
+                if !scanning {
+                    dest = prev;
                 }
+                let Some((at, o)) = list.next() else {
+                    break;
+                };
+                if at >= r {
+                    break;
+                }
+                let (ol, or) = (at_left(self, o.left), at_right(self, o.right));
+                if ol < l {
+                    break;
+                }
+                if ol == l {
+                    if or < r {
+                        scanning = true;
+                    } else if or == r {
+                        if (id.peer, id.counter) < (o.id.peer, o.id.counter) {
+                            break;
+                        }
+                        scanning = false;
+                    } else {
+                        scanning = false;
+                    }
+                }
+                prev = Some(at);
             }
-            j += 1;
-        }
+            dest
+        };
         let mut entries: Vec<PosEntry> = Vec::with_capacity(k as usize);
         for i in 0..k {
             entries.push(PosEntry {
@@ -1255,57 +1242,44 @@ impl Doc {
             });
         }
         let q = self.peer_idx(id.peer);
-        list.splice(dest..dest, entries);
-        let v = self.sections.gaps.entry(gap).or_insert(list);
-        for (i, e) in v.iter().enumerate().skip(dest) {
-            let eq = if e.id.peer == id.peer {
-                q
-            } else {
-                // (Every position's peer is known: it made a move.)
-                match self.peer_index.get(&e.id.peer) {
-                    Some(x) => *x,
-                    None => continue,
-                }
-            };
-            self.sections
-                .positions
-                .insert((eq, e.id.counter), (gap, i as u32));
-        }
+        let (peer_index, positions) = (&self.peer_index, &mut self.sections.positions);
+        self.sections
+            .gaps
+            .entry(gap)
+            .or_default()
+            .insert_after(dest, &entries, |e, at| {
+                let eq = if e.id.peer == id.peer {
+                    q
+                } else {
+                    // (Every position's peer is known: it made a move.)
+                    match peer_index.get(&e.id.peer) {
+                        Some(x) => *x,
+                        None => return,
+                    }
+                };
+                positions.insert((eq, e.id.counter), (gap, at));
+            });
         true
     }
 
-    /// Takes the positions of move `rec` (a transaction abandoned) out of their list.
+    /// Takes the positions of move `rec` (a transaction abandoned) out of their list. (Its
+    /// positions are the last put in their gap: what came after them in the transaction was
+    /// taken out before them, and nothing else can come during one.)
     pub(crate) fn unplace_positions(&mut self, rec: u32) {
         let op = self.log.get(rec);
         let (id, k) = (op.id, op.len);
         let Some(q) = self.known_peer(id.peer) else {
             return;
         };
-        let Some((gap, at)) = self.sections.positions.get(&(q, id.counter)).copied() else {
-            return;
-        };
-        let at = at as usize;
-        let Some(v) = self.sections.gaps.get_mut(&gap) else {
-            return;
-        };
-        v.drain(at..at + k as usize);
         for c in 0..k {
-            self.sections.positions.remove(&(q, id.counter + c));
-        }
-        let rest: Vec<(usize, Id)> = v
-            .iter()
-            .enumerate()
-            .skip(at)
-            .map(|(i, e)| (i, e.id))
-            .collect();
-        if v.is_empty() {
-            self.sections.gaps.remove(&gap);
-        }
-        for (i, e) in rest {
-            if let Some(eq) = self.peer_index.get(&e.peer).copied() {
-                self.sections
-                    .positions
-                    .insert((eq, e.counter), (gap, i as u32));
+            let Some((gap, at)) = self.sections.positions.remove(&(q, id.counter + c)) else {
+                continue;
+            };
+            if let Some(v) = self.sections.gaps.get_mut(&gap) {
+                v.remove(at);
+                if v.is_empty() {
+                    self.sections.gaps.remove(&gap);
+                }
             }
         }
     }
@@ -1321,17 +1295,18 @@ impl Doc {
         to: Destination,
     ) -> Result<MovePlan, crate::error::Error> {
         use crate::error::{Error, LimitKind};
-        let mut refs: Vec<HeadRef> = Vec::with_capacity(heads.len());
+        // (A set: a head named twice is found in time in proportion to the heads, not to their
+        // square.)
+        let mut named: HashSet<HeadRef> = HashSet::with_capacity(heads.len());
         for h in heads {
             let at = self.locate_id(*h).ok_or(Error::UnknownElement(*h))?;
             if !self.piece(at).head() {
                 return Err(Error::NotAHead(*h));
             }
             let r = (self.piece(at).peer, h.counter);
-            if refs.contains(&r) {
+            if !named.insert(r) {
                 return Err(Error::NotAHead(*h));
             }
-            refs.push(r);
         }
         let to_ref = match to {
             Destination::End => None,
@@ -1341,7 +1316,7 @@ impl Doc {
                     return Err(Error::NotAHead(t));
                 }
                 let r = (self.piece(at).peer, t.counter);
-                if refs.contains(&r) {
+                if named.contains(&r) {
                     return Err(Error::NotAHead(t));
                 }
                 Some(r)
@@ -1359,7 +1334,7 @@ impl Doc {
         while r > 0 {
             r -= 1;
             let x = self.nth_head(r).expect("a rank below the count");
-            if !refs.contains(&x) {
+            if !named.contains(&x) {
                 alpha = self.components(x);
                 break;
             }
@@ -1372,7 +1347,7 @@ impl Doc {
                     .gaps
                     .get(&None)
                     .and_then(|v| v.last())
-                    .map(|e| e.id);
+                    .map(|(_, e)| e.id);
                 (Vec::new(), None, last, None)
             }
             Some(beta) => {
@@ -1397,14 +1372,14 @@ impl Doc {
                             .gaps
                             .get(&Some(g))
                             .and_then(|v| v.last())
-                            .map(|e| e.id);
+                            .map(|(_, e)| e.id);
                         (prefix, Some(gid), last, None)
                     }
                     Comp2::Pos(q) => {
                         let qq = self.known_peer(q.peer).expect("a position's peer is known");
-                        let (g, i) = self.sections.positions[&(qq, q.counter)];
+                        let (g, at) = self.sections.positions[&(qq, q.counter)];
                         let gid = g.map(|g| Id::new(self.peers[g.0 as usize], g.1));
-                        let left = (i > 0).then(|| self.sections.gaps[&g][i as usize - 1].id);
+                        let left = self.sections.gaps[&g].before(at).map(|(_, e)| e.id);
                         (prefix, gid, left, Some(q))
                     }
                 }
@@ -1571,7 +1546,7 @@ impl Doc {
             let Some(l) = o.label.get(h) else {
                 return Err(format!("head {}@{} has no label", h.1, h.0));
             };
-            if o.by_label.get(l) != Some(h) {
+            if o.by_label.get(*l) != Some(*h) {
                 return Err("labels are not one to one".into());
             }
         }
@@ -1615,14 +1590,148 @@ impl Doc {
                 ));
             }
         }
+        self.check_gaps()
+    }
+
+    /// Every gap's list against the positions noted, and made again from scratch: the moves that
+    /// have positions, in the order they were integrated (a causal one), each put into a plain
+    /// list of its gap by FORMAT.md's scan written literally, with indices; the labelled lists
+    /// must hold the same positions in the same order.
+    fn check_gaps(&self) -> Result<(), String> {
+        let mut listed = 0;
         for (gap, v) in &self.sections.gaps {
-            for (i, e) in v.iter().enumerate() {
+            if v.is_empty() {
+                return Err("an empty list of positions is kept".into());
+            }
+            for (at, e) in v.iter() {
+                listed += 1;
                 let q = self
                     .known_peer(e.id.peer)
                     .ok_or("a position of an unknown peer")?;
-                if self.sections.positions.get(&(q, e.id.counter)) != Some(&(*gap, i as u32)) {
-                    return Err("a position's index is stale".into());
+                if self.sections.positions.get(&(q, e.id.counter)) != Some(&(*gap, at)) {
+                    return Err("a position's label is stale".into());
                 }
+            }
+        }
+        if listed != self.sections.positions.len() {
+            return Err("a position is noted that no list holds".into());
+        }
+        let mut moves: Vec<u32> = self.sections.moved.iter().copied().collect();
+        moves.sort_unstable();
+        let mut plain: HashMap<Gap, Vec<PosEntry>> = HashMap::new();
+        for rec in moves {
+            let op = self.log.get(rec);
+            let (id, k) = (op.id, op.len);
+            let Body::Move {
+                gap, left, right, ..
+            } = &op.body
+            else {
+                return Err("an operation that is no move has positions".into());
+            };
+            let (left, right) = (*left, *right);
+            let g = self
+                .gap_of(*gap)
+                .ok_or("a move with positions names a gap that is no head")?;
+            let list = plain.entry(g).or_default();
+            let n = list.len();
+            // (From both ends: a move is mostly put first or last.)
+            let find = |o: Id| -> Option<usize> {
+                (0..n.div_ceil(2)).find_map(|i| {
+                    if list[i].id == o {
+                        Some(i)
+                    } else if list[n - 1 - i].id == o {
+                        Some(n - 1 - i)
+                    } else {
+                        None
+                    }
+                })
+            };
+            let index_of_left = |o: Option<Id>| o.and_then(find).map_or(-1, |i| i as i64);
+            let index_of_right = |o: Option<Id>| o.and_then(find).map_or(n as i64, |i| i as i64);
+            let without = || {
+                format!(
+                    "the move {}@{} has positions, and FORMAT.md's scan finds its origins \
+                     without effect",
+                    id.counter, id.peer
+                )
+            };
+            let (li, ri) = (left.map(find), right.map(find));
+            if li == Some(None) || ri == Some(None) {
+                return Err(without());
+            }
+            let l = index_of_left(left);
+            let r = index_of_right(right);
+            if l >= r
+                || ri.flatten().is_some_and(|ri| {
+                    let ol = index_of_left(list[ri].left);
+                    ol > l && ol < r
+                })
+                || li.flatten().is_some_and(|li| {
+                    let or = index_of_right(list[li].right);
+                    or > l && or < r
+                })
+            {
+                return Err(without());
+            }
+            let mut dest = (l + 1) as usize;
+            let mut scanning = false;
+            let mut j = (l + 1) as usize;
+            loop {
+                if !scanning {
+                    dest = j;
+                }
+                if j >= n || j as i64 >= r {
+                    break;
+                }
+                let o = &list[j];
+                let (ol, or) = (index_of_left(o.left), index_of_right(o.right));
+                if ol < l {
+                    break;
+                }
+                if ol == l {
+                    if or < r {
+                        scanning = true;
+                    } else if or == r {
+                        if (id.peer, id.counter) < (o.id.peer, o.id.counter) {
+                            break;
+                        }
+                        scanning = false;
+                    } else {
+                        scanning = false;
+                    }
+                }
+                j += 1;
+            }
+            let entries: Vec<PosEntry> = (0..k)
+                .map(|i| PosEntry {
+                    id: Id::new(id.peer, id.counter + i),
+                    left: if i == 0 {
+                        left
+                    } else {
+                        Some(Id::new(id.peer, id.counter + i - 1))
+                    },
+                    right,
+                })
+                .collect();
+            list.splice(dest..dest, entries);
+        }
+        if plain.len() != self.sections.gaps.len() {
+            return Err("the gaps that have positions are not the ones the moves name".into());
+        }
+        for (g, list) in &plain {
+            let kept: Vec<PosEntry> = self
+                .sections
+                .gaps
+                .get(g)
+                .map(|v| v.iter().map(|(_, e)| e).collect())
+                .unwrap_or_default();
+            if kept != *list {
+                return Err(format!(
+                    "the positions of gap {g:?} are not in the order of FORMAT.md's scan \
+                     ({} kept, {} made again)",
+                    kept.len(),
+                    list.len()
+                ));
             }
         }
         Ok(())

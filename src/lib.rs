@@ -50,6 +50,7 @@ mod doc;
 mod error;
 mod id;
 mod integrate;
+mod labels;
 mod op;
 mod oplog;
 mod pending;

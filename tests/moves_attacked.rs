@@ -1371,36 +1371,144 @@ fn crafted_moves_do_no_harm() {
     println!("10,000 moves into one gap: {:.3} s", e.as_secs_f64());
 }
 
-/// Moves into one gap, each before the first position of the gap (its left none, its right the
-/// last move's): every one scans and copies the gap's list. The time of k moves against 2k is
-/// printed and held to grow less than four times (a list per gap, re-indexed at every insertion,
-/// is quadratic over the moves of one gap).
+/// The update of `k` crafted moves of peer 9 into the gap of the end of the list, each of one of
+/// the three sections of `h`: at the start of the gap, each before the last one (its left none, its
+/// right the last move's position); in its middle, each before the last one (after 1,000 moves
+/// appended, each next one between the 500th position and the last one put there); or at its end,
+/// each after the last one. A writer makes each of them: a move right before a section whose key
+/// ends with the gap's first position, or with the position put last there, or to the end.
+fn moves_into_one_gap(h: &[Id], k: u64, place: &str) -> Vec<u8> {
+    let mut c = Craft::new(&[1, 9]);
+    let head = |i: u64| [h[(i % 3) as usize]];
+    let mut counter = 0u64;
+    if place == "middle" {
+        for i in 0..1000u64 {
+            let left = (i > 0).then(|| pid(9, i - 1));
+            c.move_op(9, i, 10 + i, &head(i), &[], None, left, None);
+        }
+        counter = 1000;
+    }
+    for i in 0..k {
+        let n = counter + i;
+        let (left, right) = match place {
+            "start" => (None, (i > 0).then(|| pid(9, n - 1))),
+            "middle" => (
+                Some(pid(9, 499)),
+                Some(pid(9, if i == 0 { 500 } else { n - 1 })),
+            ),
+            _ => ((n > 0).then(|| pid(9, n - 1)), None),
+        };
+        c.move_op(9, n, 10 + n, &head(n), &[], None, left, right);
+    }
+    c.bytes()
+}
+
+/// Moves into one gap, each before the last one at its start or in its middle, or each after
+/// the last one at its end: each finds its place in the gap's list from its left origin and puts
+/// its position there, labelling a few positions again where there is no room between two labels
+/// (`src/labels.rs`), so that the time grows in proportion to the moves. Until positions had
+/// labels, each was an index in the gap's list and a move put before the others renumbered every
+/// one after it: 10,000 moves at the start took 0.58 s and 20,000 2.4 s in release (a growth of
+/// 2.04), where they take 0.015 s and 0.032 s now.
+///
+/// Judged by how the time grows over four sizes, each doubling the one before, each the least of
+/// several runs taken in turns ([`fastest_of`], [`growth`]), and never by a time of the machine's:
+/// held under [`SQUARE`]. A document of the smallest size at each place is held against the
+/// crate's checks, which make every gap's list again from scratch by FORMAT.md's scan.
 #[test]
-#[ignore = "fails (open): cargo test --release --test moves_attacked -- --ignored --nocapture moves_into_one_gap_at_its_start"]
 fn moves_into_one_gap_at_its_start() {
     let (base, h) = paragraphs(&["a", "b", "c"]);
-    let mut times = Vec::new();
-    for k in [10_000u64, 20_000] {
-        let mut c = Craft::new(&[1, 9]);
-        for i in 0..k {
-            let right = (i > 0).then(|| pid(9, i - 1));
-            c.move_op(9, i, 10 + i, &[h[(i % 3) as usize]], &[], None, None, right);
+    let snap = base.snapshot();
+    let sizes = [1_250u64, 2_500, 5_000, 10_000];
+    let mut wrong = Vec::new();
+    for place in ["start", "middle", "end"] {
+        let updates: Vec<(u64, Vec<u8>)> = sizes
+            .iter()
+            .map(|&k| (k, moves_into_one_gap(&h, k, place)))
+            .collect();
+        let mut checked = false;
+        let took = fastest_of(4, &sizes, |k| {
+            let u = &updates.iter().find(|w| w.0 == k).unwrap().1;
+            let mut z = load(&snap, 4);
+            let t = std::time::Instant::now();
+            let r = z.import(u).unwrap();
+            let e = t.elapsed().as_secs_f64();
+            assert_eq!(r.pending, 0, "the moves are integrated");
+            if !checked {
+                sound(&z).unwrap();
+                checked = true;
+            }
+            [e]
+        });
+        let points: Vec<(f64, f64)> = updates
+            .iter()
+            .zip(&took)
+            .map(|((k, _), t)| (*k as f64, t[0]))
+            .collect();
+        let g = growth(&points);
+        for (k, t) in &points {
+            println!("{k} moves into one gap, at its {place}: {:.3} ms", t * 1e3);
         }
-        let u = c.bytes();
-        let mut z = load(&base.snapshot(), 4);
-        let t = std::time::Instant::now();
-        z.import(&u).unwrap();
-        let e = t.elapsed().as_secs_f64();
-        println!(
-            "{k} moves before the start of one gap: {} bytes, {e:.3} s",
-            u.len()
-        );
-        times.push(e);
+        println!("moves into one gap, at its {place}: growth {g:.2}");
+        if g >= SQUARE {
+            wrong.push(format!(
+                "moves into one gap at its {place}: the time grows as their number to the power \
+                 {g:.2} (held under {SQUARE}): {points:?}"
+            ));
+        }
     }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// Heads made one after another at one place (Enter pressed again and again inside a paragraph),
+/// in a document whose list's order is kept (a section was moved): each new head takes a label
+/// right after the one before it, labelling a few heads again where there is no room
+/// (`src/labels.rs`). Until the list's order had these labels, a head that found no room between
+/// two labels labelled every head of the document again, which happened every 32 heads made at
+/// one place: in release, 10,000 heads took 0.088 s and 40,000 1.25 s in a document of three
+/// sections (a growth of 1.9), and 20,000 heads 0.97 s in one of 20,000 sections, where they take
+/// 0.035 s, 0.17 s and 0.097 s now.
+///
+/// Judged by how the time grows over four sizes, as above, held under [`SQUARE`]; the document of
+/// the smallest size is held against the crate's checks.
+#[test]
+fn heads_made_one_after_another_at_one_place() {
+    let (mut base, h) = paragraphs(&["abc", "def", "ghi"]);
+    mv(&mut base, &[h[1]], Destination::Before(h[0]));
+    let snap = base.snapshot();
+    let sizes = [2_500u64, 5_000, 10_000, 20_000];
+    let mut checked = false;
+    let took = fastest_of(3, &sizes, |n| {
+        let mut z = load(&snap, 4);
+        let t = std::time::Instant::now();
+        // (From inside "abc": "def" is shown first.)
+        for at in 6..6 + n as usize {
+            z.transact()
+                .insert_head(at, &[], InsertMarks::Exact(&[]))
+                .unwrap();
+            z.close_group();
+        }
+        let e = t.elapsed().as_secs_f64();
+        if !checked {
+            sound(&z).unwrap();
+            assert_eq!(para(&z).len(), n as usize + 3);
+            checked = true;
+        }
+        [e]
+    });
+    let points: Vec<(f64, f64)> = sizes
+        .iter()
+        .zip(&took)
+        .map(|(n, t)| (*n as f64, t[0]))
+        .collect();
+    let g = growth(&points);
+    for (n, t) in &points {
+        println!("{n} heads made at one place: {:.3} ms", t * 1e3);
+    }
+    println!("heads made at one place: growth {g:.2}");
     assert!(
-        times[1] < times[0] * 3.0,
-        "twice the moves take {:.1} times as long",
-        times[1] / times[0]
+        g < SQUARE,
+        "the time grows as the heads to the power {g:.2} (held under {SQUARE}): {points:?}"
     );
 }
 
