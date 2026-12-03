@@ -66,7 +66,9 @@ pub enum Step {
         r: u8,
         as_step: bool,
     },
-    /// `join_group`, `discard_group`, `clear_undo`, `clear_redo`, or the other `RedoDeletion`.
+    /// `join_group`, `discard_group`, `clear_undo`, `clear_redo`, or the other `RedoDeletion`;
+    /// from 250 on, a change and its parameters crossing another's change of what leads them
+    /// ([`Run::crossing`]).
     Group {
         r: u8,
         how: u8,
@@ -963,6 +965,9 @@ impl Run {
                 }
                 self.after(r);
             }
+            Step::Group { r, how } if *how >= 250 => {
+                self.crossing(usize::from(*r % 3), *how - 250);
+            }
             Step::Group { r, how } => {
                 let r = usize::from(*r % 3);
                 let d = &mut self.docs[r];
@@ -1108,6 +1113,85 @@ impl Run {
                     );
                 }
                 self.after(r);
+            }
+        }
+    }
+
+    /// What `from` has that `to` lacks, imported (checked as every import).
+    fn sync(&mut self, to: usize, from: usize) {
+        let u = self.docs[from].export_since(&self.docs[to].version());
+        self.import(to, &[&u]);
+        self.after(to);
+    }
+
+    /// Replica `a` writes registers together (a map's entries, or an embed's fields: the first
+    /// leads, the others are its parameters), `b` changes the one that leads them, seeing `a`'s
+    /// change or not, and both undo, in either order, then maybe redo: an undo that leaves a
+    /// register to another's change leaves its parameters with it, and that other's undo puts
+    /// them back (the registers an undo repairs, which random steps seldom reach). `how` (0 to
+    /// 5): whether `b` saw `a`'s change, who undoes first, and maps or fields.
+    fn crossing(&mut self, a: usize, how: u8) {
+        let b = (a + 1) % 3;
+        let fields = how >= 4;
+        let embed = if fields {
+            self.sync(b, a);
+            match embed_pick(&self.docs[a], u16::from(how)) {
+                Some(e) if self.docs[b].is_embed(e) == Some(true) => Some(e),
+                _ => return,
+            }
+        } else {
+            None
+        };
+        let lead = ("kind", Value::Int(i64::from(how) + 1));
+        let param = ("level", Value::Int(i64::from(how) + 2));
+        // What they show before: a change of `a`'s of its own, a step of its own.
+        {
+            let mut t = self.docs[a].transact();
+            let was = [("kind", Value::Int(0)), ("level", Value::Int(0))];
+            let _ = match embed {
+                Some(e) => t.set_fields(e, &was),
+                None => t.map_set_all("comments", &was),
+            };
+        }
+        self.docs[a].close_group();
+        self.after(a);
+        {
+            let mut t = self.docs[a].transact();
+            let _ = match embed {
+                Some(e) => t.set_fields(e, &[lead.clone(), param]),
+                None => t.map_set_all("comments", &[lead.clone(), param]),
+            };
+        }
+        self.docs[a].close_group();
+        self.after(a);
+        if how & 1 == 0 {
+            self.sync(b, a);
+        }
+        {
+            let mut t = self.docs[b].transact();
+            let v = Value::Str("other".into());
+            let _ = match embed {
+                Some(e) => t.set_field(e, lead.0, v),
+                None => t.map_set("comments", lead.0, v),
+            };
+        }
+        self.docs[b].close_group();
+        self.after(b);
+        self.sync(a, b);
+        self.sync(b, a);
+        let (first, second) = if how & 2 == 0 { (a, b) } else { (b, a) };
+        for r in [first, second] {
+            self.docs[r].undo().expect("an undo is not refused");
+            self.after(r);
+            self.sync(a, b);
+            self.sync(b, a);
+        }
+        if how.is_multiple_of(3) {
+            for r in [second, first] {
+                self.docs[r].redo().expect("a redo is not refused");
+                self.after(r);
+                self.sync(a, b);
+                self.sync(b, a);
             }
         }
     }
