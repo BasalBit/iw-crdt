@@ -176,6 +176,8 @@ pub fn import(
     note_memory(input, held, peak);
     match &r {
         Err(e) => {
+            // What a server would log.
+            std::hint::black_box(e.to_string());
             assert_eq!(full(d), before, "a refused input ({e}) changed the replica");
             let sets = d.take_changes();
             assert!(

@@ -51,6 +51,14 @@ fn version(data: &[u8]) {
     let Ok(v) = VersionVector::decode(data) else {
         return;
     };
+    assert!(v.includes(&VersionVector::new()) && v.includes(&v));
+    for (p, c) in v.iter() {
+        assert!(
+            c > 0 && v.get(p) == c,
+            "a version holds an entry it does not give"
+        );
+        assert!(v.has(iw_crdt::Id::new(p, c - 1)) && !v.has(iw_crdt::Id::new(p, c)));
+    }
     assert_eq!(
         VersionVector::decode(&v.encode()),
         Ok(v.clone()),
