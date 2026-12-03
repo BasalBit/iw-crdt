@@ -98,11 +98,12 @@ fn main() {
             o.file
         );
     }
-    let most = all.iter().max_by_key(|o| o.held).unwrap();
-    println!(
-        "most held: {} bytes for {} bytes ({}) {}",
-        most.held, most.len, most.how, most.file
-    );
+    if let Some(most) = all.iter().max_by_key(|o| o.held) {
+        println!(
+            "most held: {} bytes for {} bytes ({}) {}",
+            most.held, most.len, most.how, most.file
+        );
+    }
     all.sort_by(|a, b| b.secs.total_cmp(&a.secs));
     println!("slowest:");
     for o in all.iter().take(8) {
