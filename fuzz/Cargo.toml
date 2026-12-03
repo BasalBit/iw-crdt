@@ -1,0 +1,71 @@
+# The coverage-guided fuzz targets of iw-crdt (cargo-fuzz, libFuzzer). Not part of the crate:
+# a workspace of its own, never published. How to run them: the README, "Building and testing".
+[package]
+name = "iw-crdt-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+arbitrary = { version = "1", features = ["derive"] }
+
+[dependencies.iw-crdt]
+path = ".."
+
+# A workspace of its own, so that it never becomes a member of another one.
+[workspace]
+members = ["."]
+
+# Arbitrary bytes imported as one update, into an empty document and into one with history.
+[[bin]]
+name = "import_update"
+path = "fuzz_targets/import_update.rs"
+test = false
+doc = false
+bench = false
+
+# Several updates through `import_batch`, in two orders, and one by one.
+[[bin]]
+name = "import_batch"
+path = "fuzz_targets/import_batch.rs"
+test = false
+doc = false
+bench = false
+
+# Arbitrary bytes as a snapshot (`Doc::from_snapshot`), the checksum made right too.
+[[bin]]
+name = "snapshot"
+path = "fuzz_targets/snapshot.rs"
+test = false
+doc = false
+bench = false
+
+# What a server reads first: `update_info`, version vectors, cursors.
+[[bin]]
+name = "small_decoders"
+path = "fuzz_targets/small_decoders.rs"
+test = false
+doc = false
+bench = false
+
+# Whole sessions of three replicas, read with `arbitrary`: every operation of the API, any
+# delivery, reloads; invariants after every step, equal replicas at the end.
+[[bin]]
+name = "session"
+path = "fuzz_targets/session.rs"
+test = false
+doc = false
+bench = false
+
+# Honest sessions made from a seed, and an update of one of them as libFuzzer mutates it,
+# imported where it was meant to go.
+[[bin]]
+name = "mutated_session"
+path = "fuzz_targets/mutated_session.rs"
+test = false
+doc = false
+bench = false

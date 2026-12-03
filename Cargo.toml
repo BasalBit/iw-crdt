@@ -11,8 +11,9 @@ license = "MIT"
 readme = "README.md"
 keywords = ["crdt", "collaboration", "rich-text", "peritext", "local-first"]
 categories = ["data-structures", "text-editors"]
-# The CI of the repository is not part of the crate.
-exclude = [".github/"]
+# The CI of the repository and the fuzz targets (fuzz/, a workspace of its own) are not part
+# of the crate.
+exclude = [".github/", "fuzz/"]
 repository = "https://github.com/BasalBit/iw-crdt"
 homepage = "https://github.com/BasalBit/iw-crdt"
 # Not released yet: nothing is published until the first release is decided.

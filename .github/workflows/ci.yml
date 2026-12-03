@@ -1,15 +1,15 @@
 # CI of iw-crdt. Toolchains come from rustup, which GitHub's runners have; the only action
 # used is actions/checkout, pinned to a version (v5.1.0: v5 runs on Node 24; v4 ran on
-# Node 20, which GitHub deprecated).
+# Node 20, which GitHub deprecated). cargo-fuzz comes from crates.io (`cargo install`).
 name: CI
 
 on:
   push:
   pull_request:
-  # The long tests, once a week (Monday 04:17 UTC), on fresh seeds.
+  # The long tests and the fuzz targets, once a week (Monday 04:17 UTC), on fresh seeds.
   schedule:
     - cron: "17 4 * * 1"
-  # The long tests by hand, on fresh seeds or on the seed a failure printed.
+  # The long tests and the fuzz targets by hand, on fresh seeds or on the seed a failure printed.
   workflow_dispatch:
     inputs:
       seed:
@@ -105,3 +105,47 @@ jobs:
       # One thread: some of them measure memory and time.
       - name: The ignored tests (long runs and measurements)
         run: cargo test --release --all-targets -- --ignored --nocapture --test-threads=1
+
+  # The coverage-guided fuzz targets (fuzz/, cargo-fuzz and libFuzzer, on nightly): each for five
+  # minutes from the seed corpora `fuzz/examples/seeds.rs` writes. Weekly and by hand, never at
+  # a push. A crash, a timeout or an input past the memory limits fails the job, and the inputs
+  # it found are printed in base64 at the end of the log.
+  fuzz:
+    name: fuzz (each target 5 minutes, Linux, nightly)
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v5.1.0
+      - name: Install Rust nightly and cargo-fuzz
+        run: |
+          rustup toolchain install nightly --profile minimal --no-self-update
+          rustup override set nightly
+          rustc --version
+          cargo install cargo-fuzz --locked
+      - name: The seed corpora
+        run: cargo run --release --manifest-path fuzz/Cargo.toml --example seeds -- fuzz/corpus
+      - name: Each target for 5 minutes
+        shell: bash
+        run: |
+          set -e
+          for t in $(cargo fuzz list); do
+            case "$t" in
+              session) extra="-max_len=8192" ;;
+              *) extra="-max_len=16384 -dict=fuzz/dict/format.dict" ;;
+            esac
+            echo "::group::$t"
+            # No sanitizer (the crate has no unsafe code), debug assertions and overflow checks on.
+            cargo fuzz run -s none -a "$t" -- -max_total_time=300 -rss_limit_mb=2048 \
+              -malloc_limit_mb=1024 -timeout=10 -print_final_stats=1 $extra
+            echo "::endgroup::"
+          done
+      - name: The inputs that failed
+        if: failure()
+        shell: bash
+        run: |
+          for f in fuzz/artifacts/*/*; do
+            [ -f "$f" ] || continue
+            echo "== $f"
+            base64 -w 0 "$f"; echo
+          done
