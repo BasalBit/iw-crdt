@@ -1,0 +1,4 @@
+# The downloaded traces and what a run writes.
+/.cache
+/results
+/target

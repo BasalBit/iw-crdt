@@ -1,0 +1,23 @@
+# A comparison of iw-crdt with Yrs and Loro on the same workloads (README.md beside this file).
+# Not part of the crate: a package and a workspace of its own, never published. The crate itself
+# keeps no dependency; only this program depends on the other two libraries.
+[package]
+name = "iw-crdt-compare"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+iw-crdt = { path = ".." }
+yrs = "=0.28.2"
+loro = "=1.19.1"
+serde_json = "1"
+flate2 = "1"
+sha2 = "0.10"
+
+[profile.release]
+debug = false
+
+# A workspace of its own, so that it never becomes a member of another one.
+[workspace]
+members = ["."]
