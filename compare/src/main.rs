@@ -74,46 +74,151 @@ fn message(e: &(dyn std::any::Any + Send)) -> String {
     }
 }
 
-/// Runs `f` for one library; a panic (a wrong text, an error of the library) is kept as a
-/// failure of that library in that workload, and the others go on.
-fn guarded(r: &mut Rec, run: usize, f: impl FnOnce(&mut Rec)) {
-    let (w, c, l) = (r.workload.clone(), r.case.clone(), r.lib.clone());
-    if let Err(e) = catch_unwind(AssertUnwindSafe(|| f(r))) {
-        let m = message(&*e);
-        eprintln!("FAILED {w} / {c} / {l} (run {run}): {m}");
-        r.failures.push(report::Failure {
-            workload: w,
-            case: c,
-            lib: l,
-            run,
-            message: m,
-        });
+/// One measurement: a workload and its case, run for one library in a process of its own, so
+/// that no library runs on a heap another workload or library left behind.
+struct Task {
+    workload: &'static str,
+    case: String,
+    id: String,
+}
+
+fn tasks(on: impl Fn(&str) -> bool, sz: &Sizes) -> Vec<Task> {
+    let mut out = Vec::new();
+    let mut add = |workload, case: String, id: String| out.push(Task { workload, case, id });
+    if on("traces") {
+        for t in traces::SEQUENTIAL {
+            add("Editing traces", t.0.into(), format!("traces:{}", t.0));
+        }
+    }
+    if on("concurrent") {
+        for t in traces::CONCURRENT {
+            add(
+                "Concurrent editing traces",
+                t.0.into(),
+                format!("concurrent:{}", t.0),
+            );
+        }
+    }
+    if on("keystrokes") {
+        add(
+            "Keystrokes from another replica",
+            "at the end of automerge-paper's document, with its whole history".into(),
+            "keystrokes".into(),
+        );
+    }
+    if on("book") {
+        add(
+            "A book",
+            format!("{} paragraphs", sz.book_paragraphs),
+            "book".into(),
+        );
+    }
+    if on("rich") {
+        add("Rich text", String::new(), "rich".into());
+    }
+    if on("apart") {
+        add("Two replicas apart", String::new(), "apart".into());
+    }
+    if on("undo") {
+        add("Undo and redo", String::new(), "undo".into());
+    }
+    out
+}
+
+/// In the child: makes what the task takes (nothing of it timed), then runs its workload with `E`.
+fn run_task<E: Engine>(id: &str, sz: &Sizes, r: &mut Rec) {
+    match id.split_once(':') {
+        Some(("traces", name)) => workloads::sequential::<E>(&traces::sequential(name), r),
+        Some(("concurrent", name)) => {
+            let c = traces::concurrent(name);
+            let p = traces::plan(&c);
+            workloads::concurrent::<E>(&c, &p, r)
+        }
+        _ => match id {
+            "keystrokes" => {
+                let t = traces::sequential("automerge-paper");
+                workloads::keystrokes_after_trace::<E>(&t, sz.keystrokes, r)
+            }
+            "book" => workloads::book::<E>(&scripts::book(sz.book_paragraphs), sz.keystrokes, r),
+            "rich" => workloads::rich::<E>(&scripts::rich(sz.rich_words), r),
+            "apart" => {
+                workloads::apart::<E>(&scripts::apart(sz.apart_paragraphs, sz.apart_edits), r)
+            }
+            "undo" => workloads::undo::<E>(sz.undo_words, r),
+            other => panic!("no task {other}"),
+        },
     }
 }
 
-/// Runs a workload for the three libraries, in an order that turns with the run.
-macro_rules! each {
-    ($r:expr, $run:expr, $w:expr, $c:expr, |$e:ident| $body:expr) => {{
-        for k in 0..3 {
-            match ($run + k) % 3 {
-                0 => {
-                    type $e = Iw;
-                    $r.at($w, $c, <$e as Engine>::NAME);
-                    guarded($r, $run, $body);
-                }
-                1 => {
-                    type $e = Y;
-                    $r.at($w, $c, <$e as Engine>::NAME);
-                    guarded($r, $run, $body);
-                }
-                _ => {
-                    type $e = Lo;
-                    $r.at($w, $c, <$e as Engine>::NAME);
-                    guarded($r, $run, $body);
-                }
-            }
-        }
-    }};
+/// The child's part: one task for one library; what it measured, or why it failed, as one line
+/// of JSON on standard output.
+fn child(id: &str, lib: &str, sz: &Sizes) {
+    let mut r = Rec::default();
+    r.at("", "", lib);
+    let done = catch_unwind(AssertUnwindSafe(|| match lib {
+        "iw-crdt" => run_task::<Iw>(id, sz, &mut r),
+        "Yrs" => run_task::<Y>(id, sz, &mut r),
+        "Loro" => run_task::<Lo>(id, sz, &mut r),
+        other => panic!("no library {other}"),
+    }));
+    let rows: Vec<serde_json::Value> = r
+        .rows
+        .iter()
+        .map(|row| {
+            serde_json::json!({"metric": row.metric, "unit": row.kind.name(), "value": row.values[0]})
+        })
+        .collect();
+    let failure = done.err().map(|e| message(&*e));
+    println!("{}", serde_json::json!({"rows": rows, "failure": failure}));
+}
+
+/// The parent's part: runs a task for a library in a child and takes in what it measured.
+fn measure(task: &Task, lib: &str, run: usize, quick: bool, r: &mut Rec) {
+    r.at(task.workload, &task.case, lib);
+    let mut cmd = Command::new(std::env::current_exe().unwrap());
+    cmd.args(["--child", &task.id, lib]);
+    if quick {
+        cmd.arg("--quick");
+    }
+    let failed = |r: &mut Rec, m: String| {
+        eprintln!(
+            "FAILED {} / {} / {lib} (run {run}): {m}",
+            task.workload, task.case
+        );
+        r.failures.push(report::Failure {
+            workload: task.workload.into(),
+            case: task.case.clone(),
+            lib: lib.into(),
+            run,
+            message: m,
+        });
+    };
+    let out = match cmd.stderr(std::process::Stdio::inherit()).output() {
+        Ok(o) => o,
+        Err(e) => return failed(r, format!("could not start the child: {e}")),
+    };
+    let text = String::from_utf8_lossy(&out.stdout);
+    let Some(v) = text
+        .lines()
+        .last()
+        .and_then(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+    else {
+        return failed(
+            r,
+            format!("the child ended without a result ({})", out.status),
+        );
+    };
+    for row in v["rows"].as_array().unwrap() {
+        let kind = report::Kind::parse(row["unit"].as_str().unwrap());
+        r.add(
+            row["metric"].as_str().unwrap(),
+            kind,
+            row["value"].as_f64().unwrap(),
+        );
+    }
+    if let Some(m) = v["failure"].as_str() {
+        failed(r, m.to_string());
+    }
 }
 
 fn sh(cmd: &str, args: &[&str]) -> String {
@@ -284,9 +389,14 @@ fn main() {
     let mut runs = 5;
     let mut only: Vec<String> = WORKLOADS.iter().map(|s| s.to_string()).collect();
     let mut quick = false;
+    let mut child_task: Option<(String, String)> = None;
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
+            "--child" => {
+                child_task = Some((args[i + 1].clone(), args[i + 2].clone()));
+                i += 2;
+            }
             "--runs" => {
                 runs = args[i + 1].parse().expect("--runs <n>");
                 i += 1;
@@ -310,89 +420,33 @@ fn main() {
         eprintln!("note: a debug build; measure with --release");
     }
     let sz = if quick { &QUICK } else { &FULL };
+    if let Some((id, lib)) = child_task {
+        return child(&id, &lib, sz);
+    }
     let on = |w: &str| only.iter().any(|o| o == w);
 
-    // Everything the workloads take, made before anything is timed.
-    let seq: Vec<(&str, traces::Sequential)> = if on("traces") || on("keystrokes") {
-        traces::SEQUENTIAL
-            .iter()
-            .map(|t| (t.0, traces::sequential(t.0)))
-            .collect()
-    } else {
-        Vec::new()
-    };
-    let conc: Vec<(&str, traces::Concurrent, _)> = if on("concurrent") {
-        traces::CONCURRENT
-            .iter()
-            .map(|t| {
-                let c = traces::concurrent(t.0);
-                let p = traces::plan(&c);
-                (t.0, c, p)
-            })
-            .collect()
-    } else {
-        Vec::new()
-    };
+    // Only for the names of measures; each child makes what its task takes.
     let book = scripts::book(sz.book_paragraphs);
     let rich = scripts::rich(sz.rich_words);
-    let apart = scripts::apart(sz.apart_paragraphs, sz.apart_edits);
     let book_case = format!("{} paragraphs", sz.book_paragraphs);
     eprintln!(
-        "book: {} words, {} bytes; rich text: {} keystrokes, {} marks; apart: {} + {} edits",
+        "book: {} words, {} bytes; rich text: {} keystrokes, {} marks",
         book.len(),
         book.iter().map(|w| w.len()).sum::<usize>(),
         rich.keystrokes,
         rich.marks,
-        apart.a.len(),
-        apart.b.len()
     );
+    drop(book);
 
+    let tasks = tasks(on, sz);
     let mut r = Rec::default();
     for run in 0..runs {
         eprintln!("run {} of {runs}", run + 1);
-        if on("traces") {
-            for (name, t) in &seq {
-                each!(&mut r, run, "Editing traces", name, |E| |r: &mut Rec| {
-                    workloads::sequential::<E>(t, r)
-                });
+        for task in &tasks {
+            // The order of the libraries turns with the run.
+            for k in 0..3 {
+                measure(task, report::LIBS[(run + k) % 3], run, quick, &mut r);
             }
-        }
-        if on("concurrent") {
-            for (name, t, p) in &conc {
-                each!(&mut r, run, "Concurrent editing traces", name, |E| {
-                    |r: &mut Rec| workloads::concurrent::<E>(t, p, r)
-                });
-            }
-        }
-        if on("keystrokes") {
-            let (_, t) = seq.iter().find(|s| s.0 == "automerge-paper").unwrap();
-            each!(
-                &mut r,
-                run,
-                "Keystrokes from another replica",
-                "at the end of automerge-paper's document, with its whole history",
-                |E| |r: &mut Rec| workloads::keystrokes_after_trace::<E>(t, sz.keystrokes, r)
-            );
-        }
-        if on("book") {
-            each!(&mut r, run, "A book", &book_case, |E| |r: &mut Rec| {
-                workloads::book::<E>(&book, sz.keystrokes, r)
-            });
-        }
-        if on("rich") {
-            each!(&mut r, run, "Rich text", "", |E| |r: &mut Rec| {
-                workloads::rich::<E>(&rich, r)
-            });
-        }
-        if on("apart") {
-            each!(&mut r, run, "Two replicas apart", "", |E| |r: &mut Rec| {
-                workloads::apart::<E>(&apart, r)
-            });
-        }
-        if on("undo") {
-            each!(&mut r, run, "Undo and redo", "", |E| |r: &mut Rec| {
-                workloads::undo::<E>(sz.undo_words, r)
-            });
         }
     }
 

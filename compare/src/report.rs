@@ -15,7 +15,17 @@ pub enum Kind {
 }
 
 impl Kind {
-    fn name(self) -> &'static str {
+    pub fn parse(s: &str) -> Kind {
+        match s {
+            "ms" => Kind::Ms,
+            "us" => Kind::Us,
+            "bytes" => Kind::Bytes,
+            "count" => Kind::Count,
+            other => panic!("no unit {other}"),
+        }
+    }
+
+    pub fn name(self) -> &'static str {
         match self {
             Kind::Ms => "ms",
             Kind::Us => "us",
