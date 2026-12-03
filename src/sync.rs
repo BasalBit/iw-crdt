@@ -357,14 +357,11 @@ impl Doc {
         if new.is_empty() {
             return Ok(out);
         }
-        // The common case: everything is ready, in order.
+        // The common case: everything is ready, in order (but an operation that waited, woken
+        // by one of them, may take counters of a later one: `run` compares that one).
         if self.all_ready_in_order(&new) {
             check_input(new.iter())?;
-            for op in new {
-                let p = op.id.peer;
-                self.integrate_ready(op);
-                out.integrated += 1 + self.wake(p);
-            }
+            out.integrated = self.run(new);
             self.settle();
             return Ok(out);
         }
@@ -553,11 +550,12 @@ impl Doc {
             match self.first_missing_of(&op) {
                 Some(id) => self.pending.add(op, id),
                 None => {
-                    // One that waited in the plan, made ready by an operation of its own id
-                    // this input integrated before it (a snapshot's waiting operations are
-                    // compared with nothing), is compared as `wake` compares, and dropped
-                    // whole when it differs: integrated, it would take counters another
-                    // operation has.
+                    // An operation of its own id may have been integrated since the input was
+                    // checked: one of this input that it waited for in the plan (a snapshot's
+                    // waiting operations are compared with nothing), or one that waited before
+                    // and was woken by this input (what waits is not compared with the input).
+                    // It is compared as `wake` compares, and dropped whole when it differs:
+                    // integrated, it would take counters another operation has.
                     if op.id.counter < self.vv_of(op.id.peer) && self.check_known(&op).is_err() {
                         continue;
                     }

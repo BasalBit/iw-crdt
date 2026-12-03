@@ -222,6 +222,14 @@ a replica writes):
   that waited is, and dropped whole when it differs from the one of its id (FORMAT.md, "One
   operation an id"), as it is when the two come one by one. `import` of a crafted snapshot, and
   `import_batch` with one, reached it too; a snapshot a replica writes never holds it.
+- **An operation that waited, woken by an import, no longer lets a later operation of that
+  input be integrated over its counters.** An update whose operations were all ready in order
+  was integrated as it came, without the plan of what waits: an operation that had waited, woken
+  by one of them, could take counters a later one of the update had too (a move of the peer over
+  the counters of its text), and that one was integrated over them (a `debug_assert` in a debug
+  build; in a release build a replica whose labels of positions were stale). Such an update now
+  goes the way the others go, and the later operation is compared and dropped whole when it
+  differs, as it is refused when the woken one came before the update.
 - `Change::Reset` says that it also comes of a move of many sections, and that it stands for
   every change taken with it, those after it too (documentation only: a move of more than 32
   sections records a `Reset` and the changes after it go on being recorded, so an editor that

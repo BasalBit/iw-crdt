@@ -10,6 +10,19 @@ use crate::plan::Run;
 use crate::{check, fix_crc};
 use iw_crdt::{Doc, Error, PeerId};
 
+/// Replica `t` takes `u`; a refusal for two operations of one id is a fork.
+fn take_one(run: &mut Run, t: usize, u: &[u8], forked: &mut bool) {
+    match run.docs[t].import(u) {
+        Ok(_) => {
+            if let Err(e) = run.docs[t].check_invariants() {
+                panic!("replica {t}: {e}");
+            }
+        }
+        Err(Error::Conflict(_)) => *forked = true,
+        Err(e) => panic!("an export of a replica that took the input is refused: {e}"),
+    }
+}
+
 fn mutated(data: &[u8]) {
     if data.len() < 6 {
         return;
@@ -72,14 +85,15 @@ fn mutated(data: &[u8]) {
     // other it is refused (`Conflict`). So the replicas then take each other's snapshots (whole
     // logs, where the two meet), and unless one was refused they show the same.
     let mut forked = false;
-    let mut take = |run: &mut Run, t: usize, u: &[u8]| match run.docs[t].import(u) {
-        Ok(_) => {
-            if let Err(e) = run.docs[t].check_invariants() {
-                panic!("replica {t}: {e}");
-            }
+    // `IW_FUZZ_DUMP=<dir>`: the replica and the update of each import, before it (the last pair
+    // written before a failure is the failing one, on its own: a test needs nothing else).
+    let dump = std::env::var_os("IW_FUZZ_DUMP").map(std::path::PathBuf::from);
+    let mut take = |run: &mut Run, t: usize, u: &[u8]| {
+        if let Some(dir) = &dump {
+            let _ = std::fs::write(dir.join("replica.snapshot"), run.docs[t].snapshot());
+            let _ = std::fs::write(dir.join("update"), u);
         }
-        Err(Error::Conflict(_)) => forked = true,
-        Err(e) => panic!("an export of a replica that took the input is refused: {e}"),
+        take_one(run, t, u, &mut forked)
     };
     for _ in 0..2 {
         for t in 0..3 {
