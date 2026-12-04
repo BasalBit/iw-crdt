@@ -426,10 +426,10 @@ What was tested, and how:
   only what an import says waits, and the reason for 21 refusals, differ.
 - **Where**: macOS (arm64) by its author, on rustc 1.88.0 (`rust-version`), 1.89.0 and 1.97.1, clippy
   on 1.97.1 and 1.99.1; and CI (`.github/workflows/ci.yml`): the tests on stable and 1.88.0, clippy,
-  rustdoc and rustfmt, on Linux and macOS at every push, and once a week the long runs and
-  measurements in release on fresh seeds (its first weekly run, 2026-11-30, failed on the one long
-  test known to fail then, moves into one gap, which the change of 2026-12-01 fixed) and each fuzz
-  target for five minutes (a job added on 2026-12-03 that has not run on CI yet).
+  rustdoc and rustfmt, on Linux and macOS at every push, and once a month the long runs and
+  measurements in release on fresh seeds (its first scheduled run, 2026-11-30, failed on the one
+  long test known to fail then, moves into one gap, which the change of 2026-12-01 fixed) and each
+  fuzz target for five minutes (first run on CI by hand on 2026-12-04: nothing found).
 - **Not done**: a second implementation of FORMAT.md, use by anyone but its author, an audit by
   someone outside.
 
@@ -475,8 +475,8 @@ session step by step.
 The long runs take their sizes and first seed from the environment (`CRDT_SESSIONS`, `CRDT_SEED`,
 `CRDT_STEPS`, and the others named at each test); a failure prints the seed that replays it. CI
 (`.github/workflows/ci.yml`) runs the tests on stable and on 1.88.0, clippy, rustdoc and rustfmt on
-Linux and macOS at every push and pull request, and once a week the long runs on fresh seeds and each
-fuzz target for five minutes from its seed corpus.
+Linux and macOS at every push and pull request, and once a month the long runs on fresh seeds and each
+fuzz target for five minutes from its seed corpus (both can also be started by hand, with a seed).
 
 The comparison with Yrs and Loro ("How it compares with Yrs and Loro" above) is `compare/`, a
 package and workspace of its own that depends on the two libraries (the crate does not):

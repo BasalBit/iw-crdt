@@ -153,7 +153,7 @@ Made ready for a repository of its own (2026-11-27; no change of behaviour):
   the first release.
 - **rust-version 1.88 is tested**: the tests pass on 1.88.0, and CI runs them there and on
   stable (`.github/workflows/ci.yml`: Linux and macOS, clippy, rustdoc and rustfmt at every push
-  and pull request, the long runs once a week on fresh seeds).
+  and pull request, the long runs once a month on fresh seeds).
 - clippy `-D warnings`, rustdoc `-D warnings` and rustfmt are clean.
 - **The format's stability rule** (README, "Format stability"; FORMAT.md): a change of meaning
   is a new format version also where no byte changes; what 0.x and 1.0 promise. Versions 1 and 2
@@ -242,7 +242,7 @@ a replica writes):
   found by the `session` target's check of the change sets).
 - `fuzz/` (not part of the crate): six coverage-guided fuzz targets (cargo-fuzz), the seed corpora
   they start from, tools to replay, cut down and measure their inputs, and a CI job that runs each
-  target for five minutes once a week (README, "Status" and "Building and testing").
+  target for five minutes once a month (README, "Status" and "Building and testing").
 
 Fixed (2026-12-03; the format is unchanged, and so is everything a replica holds and writes):
 

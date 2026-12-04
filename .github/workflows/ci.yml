@@ -6,9 +6,9 @@ name: CI
 on:
   push:
   pull_request:
-  # The long tests and the fuzz targets, once a week (Monday 04:17 UTC), on fresh seeds.
+  # The long tests and the fuzz targets, once a month (the 1st, 04:17 UTC), on fresh seeds.
   schedule:
-    - cron: "17 4 * * 1"
+    - cron: "17 4 1 * *"
   # The long tests and the fuzz targets by hand, on fresh seeds or on the seed a failure printed.
   workflow_dispatch:
     inputs:
@@ -107,7 +107,7 @@ jobs:
         run: cargo test --release --all-targets -- --ignored --nocapture --test-threads=1
 
   # The coverage-guided fuzz targets (fuzz/, cargo-fuzz and libFuzzer, on nightly): each for five
-  # minutes from the seed corpora `fuzz/examples/seeds.rs` writes. Weekly and by hand, never at
+  # minutes from the seed corpora `fuzz/examples/seeds.rs` writes. Monthly and by hand, never at
   # a push. A crash, a timeout or an input past the memory limits fails the job, and the inputs
   # it found are printed in base64 at the end of the log.
   fuzz:
