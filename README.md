@@ -14,30 +14,31 @@ The same workloads, run with iw-crdt, [Yrs](https://github.com/y-crdt/y-crdt) 0.
 implementation of Yjs) and [Loro](https://github.com/loro-dev/loro) 1.19.1, each used through its
 public API as its documentation shows. After every workload every replica of every library is
 checked against the text (and formatting) it must hold; the three pass every check. Medians of
-five runs, release build, on an Apple M4 Pro (14 cores, 24 GB), macOS 27.0.1, rustc 1.97.1, iw-crdt
-at `a367083c07b6`. Lower is better in every row.
+five runs, each measurement in a process of its own, release build, on an otherwise quiet Apple M4
+Pro (14 cores, 24 GB), macOS 27.0.1, rustc 1.97.1, iw-crdt as it is now (`2f51237dfe0f`), on
+2026-12-04. Lower is better in every row.
 
 | | iw-crdt | Yrs | Loro |
 |---|---:|---:|---:|
-| automerge-paper: 259,778 edits, a transaction each | 106 ms | 3.15 s | 121 ms |
-| automerge-paper: the same edits in one transaction | 101 ms | 31.26 s | 52.3 ms |
+| automerge-paper: 259,778 edits, a transaction each | 107 ms | 3.15 s | 123 ms |
+| automerge-paper: the same edits in one transaction | 99.9 ms | 31.57 s | 53.3 ms |
 | automerge-paper: memory held after the edits | 28.36 MB | 2.25 MB | 2.06 MB |
 | automerge-paper: snapshot size | 1.39 MB | 159.9 KB | 229.4 KB |
-| automerge-paper: load the snapshot, to the text | 70.8 ms | 2.60 ms | 0.25 ms |
-| automerge-paper: every update imported into a new replica | 66.0 ms | 2.48 ms | 4.44 ms |
-| friendsforever (2 writers): each keystroke made and sent, the other's taken | 35.0 ms | 93.2 ms | 823 ms |
-| friendsforever: a new replica takes those updates one by one | 22.4 ms | 16.2 ms | 681 ms |
-| friendsforever: the same history as one update, into a new replica | 3.50 ms | 0.41 ms | 12.4 ms |
+| automerge-paper: load the snapshot, to the text | 69.5 ms | 2.61 ms | 0.25 ms |
+| automerge-paper: every update imported into a new replica | 65.4 ms | 2.59 ms | 4.42 ms |
+| friendsforever (2 writers): each keystroke made and sent, the other's taken | 34.8 ms | 93.9 ms | 818 ms |
+| friendsforever: a new replica takes those updates one by one | 22.6 ms | 16.0 ms | 680 ms |
+| friendsforever: the same history as one update, into a new replica | 3.51 ms | 0.40 ms | 12.5 ms |
 | friendsforever: the updates sent, their size together | 946.9 KB | 362.1 KB | 2.28 MB |
-| Book of 660,000 words: load the snapshot, to the text | 9.91 ms | 5.58 ms | 5.89 ms |
+| Book of 660,000 words: load the snapshot, to the text | 9.94 ms | 5.58 ms | 5.78 ms |
 | Book: memory held after a load | 4.54 MB | 4.29 MB | 17.16 MB |
-| Book: a keystroke at its end and its update, p50 | 1.6 µs | 0.5 µs | 0.8 µs |
-| Book: another replica's keystroke taken, p99 | 3.0 µs | 0.6 µs | 7.7 µs |
-| Rich text: 130,081 keystrokes and 8,744 marks, a transaction each | 38.6 ms | 14.79 s | 127 ms |
-| Rich text: read the formatted text | 3.31 ms | 3.43 ms | 12.0 ms |
-| Two replicas, 5,000 offline edits each: one takes the other's | 7.88 ms | 15.1 ms | 10.9 ms |
+| Book: a keystroke at its end and its update, p50 | 1.5 µs | 0.5 µs | 0.8 µs |
+| Book: another replica's keystroke taken, p99 | 3.0 µs | 0.7 µs | 7.8 µs |
+| Rich text: 130,081 keystrokes and 8,744 marks, a transaction each | 38.6 ms | 14.85 s | 128 ms |
+| Rich text: read the formatted text | 3.16 ms | 3.44 ms | 12.4 ms |
+| Two replicas, 5,000 offline edits each: one takes the other's | 7.87 ms | 15.0 ms | 10.8 ms |
 | Two replicas: the update of one's 5,000 edits, its size | 124.0 KB | 62.3 KB | 56.9 KB |
-| Undo 2,000 steps of one's own among another's typing | 1.56 ms | 1.39 ms | 709 ms |
+| Undo 2,000 steps of one's own among another's typing | 1.55 ms | 1.42 ms | 705 ms |
 
 Each time is the whole workload on the wall clock, except a "p99", the 99th percentile of one
 operation; "memory held" is what a counting allocator sees the replica hold; a load runs from the
@@ -49,20 +50,20 @@ rich text bold, italic, links and comments set while typing.
 In short: iw-crdt is the fastest of the three at applying edits made a transaction at a time (on
 every trace, the book and the rich text) and at taking another replica's offline edits. It is not
 the fastest at the smallest steps, and it is the largest. A keystroke at the end of a long
-document with its update costs it 1.6 µs where Yrs takes 0.5 and Loro 0.8 (at the end of
-automerge-paper the same 1.6 and 0.8, and Yrs 35), and it takes another replica's keystroke in
+document with its update costs it 1.5 µs where Yrs takes 0.5 and Loro 0.8 (at the end of
+automerge-paper 1.6 and 0.8, and Yrs 35), and it takes another replica's keystroke in
 three to five times Yrs's time (Loro in about twice iw-crdt's). Its updates are about twice the
 size of Yrs's and Loro's for 5,000 offline edits, and 2.6 times Yrs's for friendsforever's
 keystrokes sent one by one (Loro's are 2.4 times iw-crdt's there). After a single-writer trace it
 holds about 2 to 14 times the memory Yrs or Loro holds and writes 1.6 to 9 times their snapshot,
 and it is the slowest of the three to load a snapshot and to import a whole single-writer history
-(66 ms for automerge-paper, where Yrs takes 2.5 and Loro 4.4). Yrs writes the smallest snapshots,
+(65 ms for automerge-paper, where Yrs takes 2.6 and Loro 4.4). Yrs writes the smallest snapshots,
 takes another replica's keystroke and a whole history the fastest, and is the slowest at local
 edits in a long text (3.2 s for automerge-paper, 15 s for the rich text). Loro loads the traces'
 and the rich text's snapshots the fastest (it decodes what is read when it is read) and applies a
 whole trace in one transaction the fastest, and is the slowest to take many small concurrent
-updates one by one (681 ms for friendsforever's, where the same history as one update takes it
-12.4 ms; its `import_batch` for many updates at once is not timed here) and to undo among another
+updates one by one (680 ms for friendsforever's, where the same history as one update takes it
+12.5 ms; its `import_batch` for many updates at once is not timed here) and to undo among another
 replica's typing.
 
 Run it yourself with `cargo run --release --manifest-path compare/Cargo.toml` (it downloads the
@@ -281,14 +282,15 @@ Each is tested (the crate's `tests/`, which need no other crate).
 - **A writer can push the clock**: an operation with a Lamport time at the end (2^53 - 1) is valid, and
   from then on writes of different peers to one register tie (the larger peer id wins; a peer's own
   follow each other). `Limits::max_lamport_ahead` lets a server refuse it.
-- **Time.** An import costs its operations, and one pass over the text its deletions and undos name
-  however often they name it (2,000 deletions, or 2,000 undo operations, of a whole document of 80,000
-  pieces, 28 KB: 20 ms). Three things cost more than an input's size: **each mark operation visits the
-  pieces it names** (100 marks of a whole document of 80,000 pieces, 2 KB: 0.9 s; marks over staircases of
-  n characters take n times n steps: 50 KB, 0.5 s), **each undo operation reads every register it
+- **Time** (release builds on an Apple M4 Pro). An import costs its operations, and one pass over
+  the text its deletions and undos name however often they name it (2,000 deletions, or 2,000 undo
+  operations, of a whole document of 80,000 pieces, 28 KB: 5 ms). Three things cost more than an
+  input's size: **each mark operation visits the pieces it names** (100 marks of a whole document of
+  80,000 pieces, 2 KB: 0.8 to 0.9 s; marks over staircases of n characters take n times n steps:
+  50 KB, 0.5 s), **each undo operation reads every register it
   turns on or off** (the fields, map entries and sections' places that the choices it names wrote: 50
-  undo operations of a move of 16,000 sections, 618 bytes, 0.38 s; a move, its undo and its redo cost
-  in proportion to its sections, 16,000 sections: 34, 58 and 56 ms to make, 31, 38 and 43 ms to
+  undo operations of a move of 16,000 sections, 618 bytes, 0.34 s; a move, its undo and its redo cost
+  in proportion to its sections, 16,000 sections: 28, 48 and 45 ms to make, 26, 32 and 36 ms to
   import), and
   **insertions at one place at the same time** are compared with each other: two histories of n and m
   insertions, each before the last one, merge in n times m steps (3,000 and 3,000: 55 ms; 20,000 and
@@ -299,13 +301,14 @@ Each is tested (the crate's `tests/`, which need no other crate).
   last one, 0.3 MB: 13 ms at its start, 33 ms in its middle; 160,000: 0.11 s and 0.34 s), and so do
   sections made one after another at one place (40,000: 0.17 s). **A move of more than 32 sections** places
   every section of the document again, about what a load of the document costs (a move of every
-  section of a document of 16,000 sections, 61 KB: 26 ms; of 128,000 sections, 0.5 MB: 0.6 s, where
+  section of a document of 16,000 sections, 61 KB: 28 ms; of 128,000 sections, 0.5 MB: 0.6 s, where
   its load takes 0.34 s): the sequence numbers its leaves again at every split of one, which grows as
   the square of the leaves and shows past about 64,000 sections, in a load too, and the leaves such a
   move empties stay until the document is loaded again. A
   document cut into a million separate pieces (a character typed at a random place a million times)
   loads in about 5 s and a keystroke in it takes 0.1 ms at the 99th percentile; a book typed from start
-  to end is 40,000 pieces and loads in 35 ms.
+  to end is 40,000 pieces and loads in 35 to 45 ms (`examples/perf.rs`, whose 10,000 paragraphs each
+  start with an embed of 13 fields: 43 ms).
 - **An undo of a mark lets an older value of the same key show again**, also one older than a
   concurrent one, when the mark that won is taken away.
 - The wire is its own, not Yjs's or Automerge's (format version 3; versions 1 and 2, which have no
@@ -357,61 +360,75 @@ What was tested, and how:
   comment threads, settings) kept in one document of this crate, every paragraph a section that
   moves as itself, with splits and joins, judged by random sessions of three replicas (50 actions
   each, late, repeated and partial delivery, reloads from snapshots, relays) against what the writers
-  did and what undo is to do. In the last run of 100,000 sessions (on the crate of 2026-11-28), no
-  replicas diverged and no character, block or order was lost or doubled; 48 sessions failed a check
-  of the editor's: 39 where words typed into a paragraph that another writer removed show as that
-  paragraph, which the editor's undo checks read as an effect of an undo (the editor's rule, not the
-  crate's), 7 a mark the check expected on text typed concurrently beside a marked range, 2 the place
-  or the style of one paragraph. On a document of 10,000 paragraphs a move takes about 0.015 ms in the
-  crate (the move, its update and the close of its undo group; 0.07 ms with the editor's own work
-  around it) and adds about 20 bytes to a snapshot.
-- **Hostile input**: an hour of crafted and mutated updates imported as a server receives them
-  (567 million inputs, behind the editor): no panic, at most 1.3 MB held for one input.
+  did and what undo is to do. The last runs, in release on fresh seeds, were 100,000 sessions on the
+  crate of 2026-12-03, 40,000 on the crate as it is now, and two sessions of 100,000 actions each. In
+  none of them did the replicas diverge, a character, a paragraph or their order get lost or doubled,
+  or an undo or a redo miss its place. 13 of the 140,000 sessions failed a check of the editor's (each
+  fails the same way on the crate before the fuzzing's fixes), each where two writers' changes met at
+  one place at the same moment, and in each the crate did what its rules say: 8 a mark the check
+  expected on text typed beside or inside a formatted range at the same time as the formatting (in 7
+  a deleted character or paragraph marker lay between the text and the range); 2 where words typed
+  into a paragraph that another writer removed or joined at the same time show as
+  a paragraph of their own, which the checks read as an effect of an undo, or as a paragraph a move
+  should have taken along; 2 the style of a paragraph that is not shown (a redo removed it again; an
+  undo took out the only words it showed), which the check reads as if it were shown; 1 text typed at
+  the end of a paragraph at the same moment as an image was put after it, which belongs to the image's
+  section and stays with the image when the paragraph is moved and the move undone. On a document of
+  10,000 paragraphs a move takes about 0.015 ms in the crate (the move, its update and the close of its
+  undo group; 0.07 ms with the editor's own work around it) and adds about 20 bytes to a snapshot.
+- **Hostile input**: an hour of crafted and mutated updates imported as a server receives them,
+  behind the editor, on the crate of 2026-12-03 (271 million inputs, the machine shared with other
+  runs): no panic, at most 1.2 MB held for one input.
 - **Coverage-guided fuzzing** (`fuzz/`: cargo-fuzz and libFuzzer on nightly, debug assertions and
-  overflow checks on; 2026-12-03): six targets, each holding what it can. Bytes imported as an
-  update into an empty replica, one with history and a server's with tight limits; several updates
-  as one batch, in two orders; bytes as a snapshot, its checksum made right too; what a server reads
-  first (`update_info`, version vectors, cursors); whole sessions of three replicas read from the
-  fuzzer's bytes (every operation of the API, delivery late, repeated, partial and in batches,
-  reloads, cursors, the read API); honest updates mutated where they were meant to go. Refused input
-  changes nothing; taken, the invariants hold, the change sets give the text, a snapshot loads back
-  to the same bytes, the same input again changes nothing, replicas that have everything show the
-  same, memory is held in proportion (and is coverage too: the fuzzer looks for inputs that hold
-  more for their size), nothing leaks. 6.9 hours on 12 cores (83 core-hours), 1.29 billion
-  executions: `small_decoders` 552 million, `snapshot` 452 million, `import_update` 168 million,
-  `mutated_session` 71 million, `import_batch` 38 million, `session` 7.8 million. Line coverage
-  of `src/` by all targets: 93.4 % (84.3 % from the seed corpora alone; `codec.rs` 97.8 %,
-  `sync.rs` 98.0 %, `integrate.rs` 95.6 %, `sections.rs` 93.4 %, `labels.rs` 98.5 %, `undo.rs`
-  95.1 %, `oplog.rs` 98.3 %, `pending.rs` 93.4 %, `cursor.rs` 91.3 %, `registers.rs` 84.9 %). It
-  found three faults, all with crafted input, fixed on 2026-12-03 (CHANGELOG): an operation
-  integrated over the counters of another of its id, two ways (a snapshot whose move waited for an
-  id it takes itself; an update after an operation it woke), and an update given to
-  `Doc::from_snapshot` read as a snapshot; and that `Change::Reset` did not say it stands for the
-  changes after it. No other panic, no timeout (those it reported came while the machine slept or
+  overflow checks on). Six targets: bytes imported as an update (into an empty replica, one with
+  history, and a server's with tight limits); several updates as one batch, in two orders; bytes
+  loaded as a snapshot, also with its checksum made right; what a server reads first
+  (`update_info`, version vectors, cursors); whole sessions of three replicas read from the fuzzer's
+  bytes (every operation of the API, delivery late, repeated, partial and in batches, reloads,
+  cursors, the read API); and honest updates mutated on their way to the replica they were meant
+  for. Behind every input: what is refused changes nothing; what is taken keeps the invariants, stays
+  within the replica's limits, says truly how much of it waits (and under
+  `ImportPolicy::RejectIfPending` nothing of it waits), gives the text through its change sets, loads
+  back from its snapshot to the same bytes, and changes nothing when it comes again; replicas that
+  have everything show the same; memory is held in proportion to the input (memory is coverage too:
+  the fuzzer looks for inputs that hold more for their size), and nothing leaks. On 2026-12-03, 6.9
+  hours on 12 cores (83 core-hours), 1.29 billion executions: `small_decoders` 552 million,
+  `snapshot` 452 million, `import_update` 168 million, `mutated_session` 71 million, `import_batch`
+  38 million, `session` 7.8 million. Line coverage of `src/` by all targets: 93.4 % (84.3 % from the
+  seed corpora alone; `codec.rs` 97.8 %, `sync.rs` 98.0 %, `integrate.rs` 95.6 %, `sections.rs`
+  93.4 %, `labels.rs` 98.5 %, `undo.rs` 95.1 %, `oplog.rs` 98.3 %, `pending.rs` 93.4 %, `cursor.rs`
+  91.3 %, `registers.rs` 84.9 %). It found three faults, all with crafted input, fixed that day
+  (CHANGELOG): an operation integrated over the counters of another of its id, two ways (a snapshot
+  whose move waited for an id it takes itself; an update after an operation it woke), and an update
+  given to `Doc::from_snapshot` read as a snapshot; and that `Change::Reset` did not say it stands for
+  the changes after it. No other panic, no timeout (those it reported came while the machine slept or
   stalled; each such input takes under 0.2 s), no leak. The five targets that import ran 30 minutes
-  more each on the last change of 2026-12-03, an import ready in order made as cheap as before those
-  fixes (36 million executions): nothing found. A review on 2026-12-04 planted ten faults in the
-  decoder and the import: three escaped the targets in 15 minutes each, and five the crate's tests,
-  because nothing looked at what a replica keeps within its limits or at what an import says waits.
-  It found, by reading, that what an import drops (a forked writer's operation) left operations
-  waiting past the limits and uncounted; checking the fix with random sessions of a forked writer
-  found that such a replica's own snapshot could be refused with its limits. Both were fixed that day
-  (CHANGELOG); the targets now hold every import to the limits and to its counts, a test holds each
-  check of the decoder at its edge (the crate's tests now fail with every planted fault), and the six
-  targets ran 30 minutes each on the fixed code (100 million executions): nothing found. Of the
-  inputs the byte targets kept (their corpora), imported or loaded in a release build: beyond the
-  95 KB of tables a replica makes at its first operation, at most 33 bytes held a byte of input
-  (inputs of 1 KB or more; change sets not taken yet are bounded by `Limits::max_change_bytes`),
-  and at most 1.5 ms. Not reached, by the
+  more each on the last change of that day, which made an import ready in order as cheap as before
+  those fixes (36 million executions): nothing found. Of the inputs the byte targets kept (their
+  corpora), imported or loaded in a release build: beyond the 95 KB of tables a replica makes at its
+  first operation, at most 33 bytes held a byte of input (inputs of 1 KB or more; change sets not
+  taken yet are bounded by `Limits::max_change_bytes`), and at most 1.5 ms. Not reached, by the
   fuzzer or by the crate's own tests: an undo's repair of the registers another undo left
   (`left_behind` in `src/registers.rs`).
+- **A review of the fuzzing** (2026-12-04) planted ten faults in the decoder and the import: three
+  escaped the targets in 15 minutes each, and five the crate's tests, because nothing looked at what
+  a replica keeps within its limits or at what an import says waits. It found, by reading, that what
+  an import drops (a forked writer's operation) left operations waiting past the limits and
+  uncounted; checking the fix with random sessions of a forked writer found that such a replica's own
+  snapshot could be refused with its limits. Both were fixed that day (CHANGELOG); the targets now
+  hold every import to the limits and to its counts, a test holds each check of the decoder at its
+  edge (the crate's tests now fail with every planted fault), and the six targets ran 30 minutes each
+  on the fixed code (100 million executions): nothing found. On the fuzz corpora and on 50,000 random
+  sessions with a forked writer, the fixed crate holds and writes what the crate before the fixes did;
+  only what an import says waits, and the reason for 21 refusals, differ.
 - **Where**: macOS (arm64) by its author, on rustc 1.88.0 (`rust-version`), 1.89.0 and 1.97.1, clippy
   on 1.97.1 and 1.99.1; and CI (`.github/workflows/ci.yml`): the tests on stable and 1.88.0, clippy,
   rustdoc and rustfmt, on Linux and macOS at every push, and once a week the long runs and
   measurements in release on fresh seeds (its first weekly run, 2026-11-30, failed on the one long
   test known to fail then, moves into one gap, which the change of 2026-12-01 fixed) and each fuzz
-  target for five minutes.
-- **Not done**: a second implementation of FORMAT.md, use by anyone but its author, an audit.
+  target for five minutes (a job added on 2026-12-03 that has not run on CI yet).
+- **Not done**: a second implementation of FORMAT.md, use by anyone but its author, an audit by
+  someone outside.
 
 ## Where it comes from
 

@@ -307,4 +307,24 @@ Fixed (2026-12-04; the format is unchanged, and so is every document shown):
   `import_batch` fails on an input of three updates: "an import that says 0 of it wait left 10
   waiting where 1 waited".
 
+Made ready to be public (2026-12-04; nothing of the crate changed):
+
+- README, "How it compares with Yrs and Loro", and `compare/README.md`: the comparison run once more
+  on the crate as it is, on a quiet machine (five runs; the same code as the run before, and every
+  time of iw-crdt of a millisecond or more within 5 % of it; every size the same), and
+  `compare/results/` holds that run.
+- README, "Limits", "Time": the times as the crate takes them now, measured again on a quiet machine
+  (medians of three runs). Marks, set right on 2026-12-03: 100 marks of a whole document of 80,000
+  pieces 0.8 to 0.9 s (it said 0.5 s; in the runs of the long tests logged since 2026-11-27 they took
+  0.89 to 1.28 s), marks over staircases of 50 KB 0.5 s (it said 0.4 s). Lower than it said: 2,000 deletions
+  or undo operations of that document 5 ms (it said 20 ms), 50 undo operations of a move of 16,000
+  sections 0.34 s (0.38 s), such a move, its undo and its redo 28, 48 and 45 ms to make and 26, 32
+  and 36 ms to import (34, 58, 56 and 31, 38, 43 ms). A move of every section of 16,000 sections
+  28 ms (it said 26 ms); a book of 40,000 pieces loads in 35 to 45 ms (`examples/perf.rs`: 43 ms; it
+  said 35 ms). The test that measures the deletions and undo operations prints milliseconds.
+- README, "Status": what was tested last, in plain words (the sessions behind an editor and the
+  checks of the editor's that failed, the hour of hostile input, the fuzzing and its review); "Not
+  done" says the audit would be by someone outside. DESIGN.md, "Tests", names the fuzz targets and the
+  tests that keep what they found. The package's description names sections.
+
 Known limits are in the README ("Limits").

@@ -1973,9 +1973,9 @@ fn time_of_small_updates() {
         let t = std::time::Instant::now();
         let r = x.import(&bytes).unwrap();
         println!(
-            "2,000 {name} of everything: {} bytes, {r:?}: {:.1} s",
+            "2,000 {name} of everything: {} bytes, {r:?}: {:.1} ms",
             bytes.len(),
-            t.elapsed().as_secs_f64()
+            t.elapsed().as_secs_f64() * 1e3
         );
     }
 }

@@ -1,6 +1,6 @@
 [package]
 name = "iw-crdt"
-description = "A collaborative rich-text CRDT: one sequence of characters and embedded objects, marks with an expand rule per key (Peritext), last-writer-wins fields and maps, undo of one's own changes, sync by version vectors and binary updates, snapshots and sticky cursors."
+description = "A collaborative rich-text CRDT: one sequence of characters and embedded objects, marks with an expand rule per key (Peritext), last-writer-wins fields and maps, sections that move as themselves, undo of one's own changes, sync by version vectors and binary updates, snapshots and sticky cursors."
 # 0.1.0 is not released yet (CHANGELOG.md).
 version = "0.1.0"
 edition = "2024"

@@ -360,6 +360,11 @@ moved section, a style at the same time as a move, a section moved while its mak
 first section, changes and cursors, crafted operations) in both peer orders, and random sessions of every operation
 with moves of one to three sections, delivered in random orders and reloaded, each step checked against the
 invariants and the change sets applied to a mirror. `Doc::check_invariants` recounts what the structures cache.
+`tests/suite/fuzzed.rs` keeps what the fuzz targets found, and `tests/suite/hostile.rs` each check of the decoder at
+its edge and what an import that drops an operation leaves waiting. `fuzz/` (not part of the crate) holds six
+coverage-guided targets (cargo-fuzz): bytes as an update, as a batch, as a snapshot and as what a server reads first,
+whole sessions read from the fuzzer's bytes, and honest updates mutated; every input is held to the invariants, the
+limits, what an import says waits, its snapshot loaded back, and memory in proportion to it (README, "Status").
 
 ## Not in it
 
