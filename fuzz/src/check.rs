@@ -5,6 +5,7 @@
 
 use std::io::Write as _;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use iw_crdt::{Chunk, Doc, Error, Id, Imported, PeerId, Unit, Value, VersionVector};
@@ -147,14 +148,31 @@ pub fn follow(mirror: &mut Vec<u32>, d: &mut Doc) -> Result<(), String> {
     Ok(())
 }
 
-/// The most a replica may hold after taking `input` bytes, more than it held before: the
-/// README's bound (about 50 bytes a byte in the worst shapes known, up to about 300 for a move
-/// of many sections) with room, beside 256 KB: the 95 KB of tables a replica makes at its first
-/// operation, with room (the README's "about a megabyte" is for a replica of any size, whose
-/// tables can grow by their own size at one operation; the targets' replicas are small). Every
-/// input of the corpora of 2026-12-03 is within it.
+/// Whether the replicas of the target that runs grow with a session (`session`,
+/// `mutated_session`), set by [`run`].
+static SESSIONS: AtomicBool = AtomicBool::new(false);
+
+/// The most a replica may hold after taking `input` bytes, more than it held before, its change
+/// sets not counted (they are bounded by `Limits::max_change_bytes`, and an editor takes them):
+/// the README's bound (about 50 bytes a byte in the worst shapes known, up to about 300 for a
+/// move of many sections) with room, beside what does not depend on the input. That is 256 KB
+/// where a replica starts empty or from the small document with history (the 95 KB of tables a
+/// replica makes at its first operation, with room; every input of those targets' corpora of
+/// 2026-12-03 is within it), and 2 MB where it grew in a session, where a table that doubles at
+/// one import adds its own size.
 pub fn held_bound(input: usize) -> usize {
-    (256 << 10) + 400 * input
+    let fixed = if SESSIONS.load(Ordering::Relaxed) {
+        2 << 20
+    } else {
+        256 << 10
+    };
+    fixed + 400 * input
+}
+
+/// The most it may hold with the change sets of the import not taken yet (a `session` input of
+/// 1,356 bytes, 96 mark operations over a text of 259 characters, made change sets of 0.62 MB).
+pub fn held_with_changes_bound(input: usize) -> usize {
+    (2 << 20) + 400 * input
 }
 
 /// The most it may allocate at once while taking it.
@@ -193,9 +211,14 @@ pub fn import(
             if let Err(e) = d.check_invariants() {
                 panic!("after an import: {e}");
             }
+            let mirror_was = 4 * mirror.capacity();
             if let Err(e) = follow(mirror, d) {
                 panic!("after an import: {e}");
             }
+            // Its change sets taken and dropped, the mirror's growth left out.
+            let held_doc = (alloc::live() + mirror_was)
+                .saturating_sub(live)
+                .saturating_sub(4 * mirror.capacity());
             let after = full(d);
             assert_eq!(
                 (after.undo, after.redo),
@@ -219,8 +242,13 @@ pub fn import(
                 before.pending
             );
             assert!(
-                held <= held_bound(input),
+                held <= held_with_changes_bound(input),
                 "an input of {input} bytes made the replica hold {held} bytes more"
+            );
+            assert!(
+                held_doc <= held_bound(input),
+                "an input of {input} bytes made the replica hold {held_doc} bytes more, its change \
+                 sets taken"
             );
         }
     }
@@ -455,6 +483,10 @@ pub fn run<T: ?Sized>(target: &'static str, data: &T, raw: &[u8], body: impl Fn(
     if let Ok(mut n) = NOTES.lock() {
         n.target = target;
     }
+    SESSIONS.store(
+        matches!(target, "session" | "mutated_session"),
+        Ordering::Relaxed,
+    );
     let live = alloc::live();
     let t = Instant::now();
     body(data);

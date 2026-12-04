@@ -325,7 +325,10 @@ visits the copies made of it.
   register it turns on or off when it is integrated (its value before and after, to tell what changed), so
   each undo operation costs the registers it names (a set keeps the list of them in proportion to them).
 - **What waits** (`pending.rs`) is kept by the id each lacks first, and woken when that is integrated, by an import or
-  a local edit. What may wait is weighed by the memory it takes.
+  a local edit. What may wait is weighed by the memory it takes. An import first plans what of it would wait (`plan`:
+  what it makes ready, of itself and of what waited, by the version it would reach), and is refused when that passes
+  the limits; an operation it then drops (one of a forked writer that another of its id beat) can leave more waiting
+  than planned, which is kept only within the limits (`after_drops`).
 - **Changes** (`changes.rs`) are a sequential delta, one set a transaction, undo, redo or import; past
   `Limits::max_change_bytes` one `Reset` stands for them.
 - **A transaction** (`txn.rs`) notes what it makes and can take it all back, last first: nothing of it was exported.

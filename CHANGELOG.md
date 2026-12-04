@@ -300,8 +300,10 @@ Fixed (2026-12-04; the format is unchanged, and so is every document shown):
 - `fuzz/`: the targets hold what an accepted import leaves to the limits (waiting operations and
   bytes, keys and strings), to `Imported::pending`, and to `RejectIfPending` (nothing of it waits);
   `import_update` and `import_batch` also import into a replica with tight limits that keeps what
-  waits, and the memory a replica may hold beside what is in proportion to the input is 256 KB (it
-  was 2 MB; every input of the corpora is within it). On the code before the fix above,
+  waits. The memory a replica may hold beside what is in proportion to the input is 256 KB, its
+  change sets not counted, where it starts empty or from the small document with history (every
+  input of those corpora is within it); 2 MB, as before, with its change sets and where it grew in a
+  session. On the code before the fix above,
   `import_batch` fails on an input of three updates: "an import that says 0 of it wait left 10
   waiting where 1 waited".
 
