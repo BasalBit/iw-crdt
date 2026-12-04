@@ -1,4 +1,3 @@
-# The downloaded traces and what a run writes.
+# The downloaded traces. What a run writes (results/) is committed for the run README.md quotes.
 /.cache
-/results
 /target

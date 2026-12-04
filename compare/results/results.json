@@ -1,0 +1,5978 @@
+{
+  "failures": [],
+  "meta": {
+    "cores": 14,
+    "cpu": "Apple M4 Pro",
+    "date": "2026-12-04 04:15 UTC",
+    "iw_crdt_commit": "f75f942abef8",
+    "libraries": "loro 1.19.1, loro-internal 1.19.2, yrs 0.28.2",
+    "memory": "24 GB",
+    "os": "macOS 27.0.1",
+    "profile": "release",
+    "quick": false,
+    "runs": 5,
+    "rustc": "rustc 1.97.1 (8bab26f4f 2026-07-14)",
+    "traces_commit": "762fa6c51605c88a05ebe5c4b9d4540caca30b97",
+    "workloads": [
+      "traces",
+      "concurrent",
+      "keystrokes",
+      "book",
+      "rich",
+      "apart",
+      "undo"
+    ]
+  },
+  "results": [
+    {
+      "case": "automerge-paper",
+      "library": "iw-crdt",
+      "max": 109.376584,
+      "median": 107.976542,
+      "metric": "apply, a transaction per edit",
+      "min": 105.534125,
+      "unit": "ms",
+      "values": [
+        105.534125,
+        109.376584,
+        107.976542,
+        106.663417,
+        108.78325
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "automerge-paper",
+      "library": "iw-crdt",
+      "max": 28360487.0,
+      "median": 28360487.0,
+      "metric": "memory held after the edits",
+      "min": 28360487.0,
+      "unit": "bytes",
+      "values": [
+        28360487.0,
+        28360487.0,
+        28360487.0,
+        28360487.0,
+        28360487.0
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "automerge-paper",
+      "library": "iw-crdt",
+      "max": 101.33658299999999,
+      "median": 100.71775,
+      "metric": "apply, all in one transaction",
+      "min": 97.988542,
+      "unit": "ms",
+      "values": [
+        97.988542,
+        100.71775,
+        100.492333,
+        101.298833,
+        101.33658299999999
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "automerge-paper",
+      "library": "iw-crdt",
+      "max": 4.974125,
+      "median": 4.676167,
+      "metric": "snapshot: encode",
+      "min": 4.47675,
+      "unit": "ms",
+      "values": [
+        4.667125,
+        4.720000000000001,
+        4.47675,
+        4.974125,
+        4.676167
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "automerge-paper",
+      "library": "iw-crdt",
+      "max": 1391687.0,
+      "median": 1391687.0,
+      "metric": "snapshot: size",
+      "min": 1391687.0,
+      "unit": "bytes",
+      "values": [
+        1391687.0,
+        1391687.0,
+        1391687.0,
+        1391687.0,
+        1391687.0
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "automerge-paper",
+      "library": "iw-crdt",
+      "max": 70.65070800000001,
+      "median": 70.19787500000001,
+      "metric": "snapshot: load, to the text",
+      "min": 67.247792,
+      "unit": "ms",
+      "values": [
+        67.247792,
+        70.65070800000001,
+        69.19062500000001,
+        70.289458,
+        70.19787500000001
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "automerge-paper",
+      "library": "iw-crdt",
+      "max": 29452974.0,
+      "median": 29452974.0,
+      "metric": "memory held after a load",
+      "min": 29452974.0,
+      "unit": "bytes",
+      "values": [
+        29452974.0,
+        29452974.0,
+        29452974.0,
+        29452974.0,
+        29452974.0
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "automerge-paper",
+      "library": "iw-crdt",
+      "max": 2.1516249999999997,
+      "median": 2.129417,
+      "metric": "updates: export all",
+      "min": 2.07875,
+      "unit": "ms",
+      "values": [
+        2.07875,
+        2.082916,
+        2.129417,
+        2.13475,
+        2.1516249999999997
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "automerge-paper",
+      "library": "iw-crdt",
+      "max": 1391683.0,
+      "median": 1391683.0,
+      "metric": "updates: size",
+      "min": 1391683.0,
+      "unit": "bytes",
+      "values": [
+        1391683.0,
+        1391683.0,
+        1391683.0,
+        1391683.0,
+        1391683.0
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "automerge-paper",
+      "library": "iw-crdt",
+      "max": 66.502291,
+      "median": 66.129833,
+      "metric": "updates: import into a new replica, to the text",
+      "min": 64.4,
+      "unit": "ms",
+      "values": [
+        64.4,
+        66.129833,
+        65.434666,
+        66.134667,
+        66.502291
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "automerge-paper",
+      "library": "Yrs",
+      "max": 3173.754417,
+      "median": 3155.830792,
+      "metric": "apply, a transaction per edit",
+      "min": 3146.78725,
+      "unit": "ms",
+      "values": [
+        3157.1394999999998,
+        3155.830792,
+        3149.120292,
+        3146.78725,
+        3173.754417
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "automerge-paper",
+      "library": "Yrs",
+      "max": 2253566.0,
+      "median": 2253566.0,
+      "metric": "memory held after the edits",
+      "min": 2253566.0,
+      "unit": "bytes",
+      "values": [
+        2253566.0,
+        2253566.0,
+        2253566.0,
+        2253566.0,
+        2253566.0
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "automerge-paper",
+      "library": "Yrs",
+      "max": 31643.325584,
+      "median": 31364.922040999998,
+      "metric": "apply, all in one transaction",
+      "min": 31090.201958,
+      "unit": "ms",
+      "values": [
+        31090.201958,
+        31356.248334,
+        31364.922040999998,
+        31643.325584,
+        31502.483584
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "automerge-paper",
+      "library": "Yrs",
+      "max": 1.498333,
+      "median": 0.5835830000000001,
+      "metric": "snapshot: encode",
+      "min": 0.526667,
+      "unit": "ms",
+      "values": [
+        1.498333,
+        0.5835830000000001,
+        0.526667,
+        0.61375,
+        0.5835830000000001
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "automerge-paper",
+      "library": "Yrs",
+      "max": 159918.0,
+      "median": 159918.0,
+      "metric": "snapshot: size",
+      "min": 159918.0,
+      "unit": "bytes",
+      "values": [
+        159918.0,
+        159918.0,
+        159918.0,
+        159918.0,
+        159918.0
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "automerge-paper",
+      "library": "Yrs",
+      "max": 223411.0,
+      "median": 223411.0,
+      "metric": "snapshot: size in Yrs's v1 encoding",
+      "min": 223411.0,
+      "unit": "bytes",
+      "values": [
+        223411.0,
+        223411.0,
+        223411.0,
+        223411.0,
+        223411.0
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "automerge-paper",
+      "library": "Yrs",
+      "max": 2.6229169999999997,
+      "median": 2.574041,
+      "metric": "snapshot: load, to the text",
+      "min": 2.533417,
+      "unit": "ms",
+      "values": [
+        2.533417,
+        2.552125,
+        2.5804579999999997,
+        2.6229169999999997,
+        2.574041
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "automerge-paper",
+      "library": "Yrs",
+      "max": 2245769.0,
+      "median": 2245769.0,
+      "metric": "memory held after a load",
+      "min": 2245769.0,
+      "unit": "bytes",
+      "values": [
+        2245769.0,
+        2245769.0,
+        2245769.0,
+        2245769.0,
+        2245769.0
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "automerge-paper",
+      "library": "Yrs",
+      "max": 0.289417,
+      "median": 0.282958,
+      "metric": "updates: export all",
+      "min": 0.266625,
+      "unit": "ms",
+      "values": [
+        0.266625,
+        0.28662499999999996,
+        0.289417,
+        0.282958,
+        0.281583
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "automerge-paper",
+      "library": "Yrs",
+      "max": 223411.0,
+      "median": 223411.0,
+      "metric": "updates: size",
+      "min": 223411.0,
+      "unit": "bytes",
+      "values": [
+        223411.0,
+        223411.0,
+        223411.0,
+        223411.0,
+        223411.0
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "automerge-paper",
+      "library": "Yrs",
+      "max": 2.487458,
+      "median": 2.468209,
+      "metric": "updates: import into a new replica, to the text",
+      "min": 2.4175,
+      "unit": "ms",
+      "values": [
+        2.4231249999999998,
+        2.4175,
+        2.471,
+        2.468209,
+        2.487458
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "automerge-paper",
+      "library": "Loro",
+      "max": 127.0745,
+      "median": 122.325375,
+      "metric": "apply, a transaction per edit",
+      "min": 121.861209,
+      "unit": "ms",
+      "values": [
+        127.0745,
+        122.325375,
+        121.861209,
+        122.45224999999999,
+        122.14712499999999
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "automerge-paper",
+      "library": "Loro",
+      "max": 2056385.0,
+      "median": 2056385.0,
+      "metric": "memory held after the edits",
+      "min": 2056385.0,
+      "unit": "bytes",
+      "values": [
+        2056385.0,
+        2056385.0,
+        2056385.0,
+        2056385.0,
+        2056385.0
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "automerge-paper",
+      "library": "Loro",
+      "max": 53.622125,
+      "median": 52.761207999999996,
+      "metric": "apply, all in one transaction",
+      "min": 52.276666,
+      "unit": "ms",
+      "values": [
+        52.276666,
+        52.761207999999996,
+        52.312416999999996,
+        52.810042,
+        53.622125
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "automerge-paper",
+      "library": "Loro",
+      "max": 3.124042,
+      "median": 2.289292,
+      "metric": "snapshot: encode",
+      "min": 2.286708,
+      "unit": "ms",
+      "values": [
+        3.124042,
+        2.286708,
+        2.2889999999999997,
+        2.351125,
+        2.289292
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "automerge-paper",
+      "library": "Loro",
+      "max": 229433.0,
+      "median": 229433.0,
+      "metric": "snapshot: size",
+      "min": 229433.0,
+      "unit": "bytes",
+      "values": [
+        229433.0,
+        229433.0,
+        229433.0,
+        229433.0,
+        229433.0
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "automerge-paper",
+      "library": "Loro",
+      "max": 0.375542,
+      "median": 0.2405,
+      "metric": "snapshot: load, to the text",
+      "min": 0.22412500000000002,
+      "unit": "ms",
+      "values": [
+        0.375542,
+        0.247583,
+        0.2405,
+        0.23316699999999999,
+        0.22412500000000002
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "automerge-paper",
+      "library": "Loro",
+      "max": 516905.0,
+      "median": 516905.0,
+      "metric": "memory held after a load",
+      "min": 516905.0,
+      "unit": "bytes",
+      "values": [
+        516905.0,
+        516905.0,
+        516905.0,
+        516905.0,
+        516905.0
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "automerge-paper",
+      "library": "Loro",
+      "max": 0.149,
+      "median": 0.143125,
+      "metric": "updates: export all",
+      "min": 0.131791,
+      "unit": "ms",
+      "values": [
+        0.147958,
+        0.143125,
+        0.149,
+        0.135,
+        0.131791
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "automerge-paper",
+      "library": "Loro",
+      "max": 251465.0,
+      "median": 251465.0,
+      "metric": "updates: size",
+      "min": 251465.0,
+      "unit": "bytes",
+      "values": [
+        251465.0,
+        251465.0,
+        251465.0,
+        251465.0,
+        251465.0
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "automerge-paper",
+      "library": "Loro",
+      "max": 5.622208,
+      "median": 4.381625,
+      "metric": "updates: import into a new replica, to the text",
+      "min": 4.266084,
+      "unit": "ms",
+      "values": [
+        5.622208,
+        4.266084,
+        4.381625,
+        4.404583,
+        4.339125
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "seph-blog1",
+      "library": "iw-crdt",
+      "max": 45.794333,
+      "median": 43.672000000000004,
+      "metric": "apply, a transaction per edit",
+      "min": 43.211332999999996,
+      "unit": "ms",
+      "values": [
+        44.151125,
+        43.329708000000004,
+        43.211332999999996,
+        45.794333,
+        43.672000000000004
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "seph-blog1",
+      "library": "iw-crdt",
+      "max": 8407445.0,
+      "median": 8407445.0,
+      "metric": "memory held after the edits",
+      "min": 8407445.0,
+      "unit": "bytes",
+      "values": [
+        8407445.0,
+        8407445.0,
+        8407445.0,
+        8407445.0,
+        8407445.0
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "seph-blog1",
+      "library": "iw-crdt",
+      "max": 41.380041999999996,
+      "median": 39.42575,
+      "metric": "apply, all in one transaction",
+      "min": 39.213958,
+      "unit": "ms",
+      "values": [
+        39.341333,
+        39.53,
+        39.213958,
+        41.380041999999996,
+        39.42575
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "seph-blog1",
+      "library": "iw-crdt",
+      "max": 2.19425,
+      "median": 2.0059169999999997,
+      "metric": "snapshot: encode",
+      "min": 1.98775,
+      "unit": "ms",
+      "values": [
+        1.98775,
+        2.008791,
+        2.0053330000000003,
+        2.19425,
+        2.0059169999999997
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "seph-blog1",
+      "library": "iw-crdt",
+      "max": 643052.0,
+      "median": 643052.0,
+      "metric": "snapshot: size",
+      "min": 643052.0,
+      "unit": "bytes",
+      "values": [
+        643052.0,
+        643052.0,
+        643052.0,
+        643052.0,
+        643052.0
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "seph-blog1",
+      "library": "iw-crdt",
+      "max": 26.431957999999998,
+      "median": 25.427208999999998,
+      "metric": "snapshot: load, to the text",
+      "min": 25.039084,
+      "unit": "ms",
+      "values": [
+        25.039084,
+        25.162625000000002,
+        25.427208999999998,
+        26.431957999999998,
+        25.868291000000003
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "seph-blog1",
+      "library": "iw-crdt",
+      "max": 8254548.0,
+      "median": 8254548.0,
+      "metric": "memory held after a load",
+      "min": 8254548.0,
+      "unit": "bytes",
+      "values": [
+        8254548.0,
+        8254548.0,
+        8254548.0,
+        8254548.0,
+        8254548.0
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "seph-blog1",
+      "library": "iw-crdt",
+      "max": 0.892542,
+      "median": 0.835625,
+      "metric": "updates: export all",
+      "min": 0.8343750000000001,
+      "unit": "ms",
+      "values": [
+        0.8343750000000001,
+        0.882834,
+        0.835625,
+        0.892542,
+        0.834584
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "seph-blog1",
+      "library": "iw-crdt",
+      "max": 643048.0,
+      "median": 643048.0,
+      "metric": "updates: size",
+      "min": 643048.0,
+      "unit": "bytes",
+      "values": [
+        643048.0,
+        643048.0,
+        643048.0,
+        643048.0,
+        643048.0
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "seph-blog1",
+      "library": "iw-crdt",
+      "max": 24.857125,
+      "median": 23.767334,
+      "metric": "updates: import into a new replica, to the text",
+      "min": 23.153667,
+      "unit": "ms",
+      "values": [
+        23.153667,
+        23.653375,
+        23.767334,
+        24.857125,
+        24.151458
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "seph-blog1",
+      "library": "Yrs",
+      "max": 2680.682209,
+      "median": 2518.8795,
+      "metric": "apply, a transaction per edit",
+      "min": 2495.287792,
+      "unit": "ms",
+      "values": [
+        2542.8719170000004,
+        2495.7892500000003,
+        2495.287792,
+        2680.682209,
+        2518.8795
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "seph-blog1",
+      "library": "Yrs",
+      "max": 2859936.0,
+      "median": 2859936.0,
+      "metric": "memory held after the edits",
+      "min": 2859936.0,
+      "unit": "bytes",
+      "values": [
+        2859936.0,
+        2859936.0,
+        2859936.0,
+        2859936.0,
+        2859936.0
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "seph-blog1",
+      "library": "Yrs",
+      "max": 14963.847333,
+      "median": 14849.309249999998,
+      "metric": "apply, all in one transaction",
+      "min": 14705.397208,
+      "unit": "ms",
+      "values": [
+        14849.309249999998,
+        14705.397208,
+        14879.407374999999,
+        14793.244666999999,
+        14963.847333
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "seph-blog1",
+      "library": "Yrs",
+      "max": 0.73,
+      "median": 0.6318330000000001,
+      "metric": "snapshot: encode",
+      "min": 0.550708,
+      "unit": "ms",
+      "values": [
+        0.696958,
+        0.550708,
+        0.6318330000000001,
+        0.563875,
+        0.73
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "seph-blog1",
+      "library": "Yrs",
+      "max": 135213.0,
+      "median": 135213.0,
+      "metric": "snapshot: size",
+      "min": 135213.0,
+      "unit": "bytes",
+      "values": [
+        135213.0,
+        135213.0,
+        135213.0,
+        135213.0,
+        135213.0
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "seph-blog1",
+      "library": "Yrs",
+      "max": 217670.0,
+      "median": 217670.0,
+      "metric": "snapshot: size in Yrs's v1 encoding",
+      "min": 217670.0,
+      "unit": "bytes",
+      "values": [
+        217670.0,
+        217670.0,
+        217670.0,
+        217670.0,
+        217670.0
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "seph-blog1",
+      "library": "Yrs",
+      "max": 3.726167,
+      "median": 3.574584,
+      "metric": "snapshot: load, to the text",
+      "min": 3.538625,
+      "unit": "ms",
+      "values": [
+        3.558125,
+        3.538625,
+        3.726167,
+        3.574584,
+        3.714042
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "seph-blog1",
+      "library": "Yrs",
+      "max": 2854157.0,
+      "median": 2854157.0,
+      "metric": "memory held after a load",
+      "min": 2854157.0,
+      "unit": "bytes",
+      "values": [
+        2854157.0,
+        2854157.0,
+        2854157.0,
+        2854157.0,
+        2854157.0
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "seph-blog1",
+      "library": "Yrs",
+      "max": 0.376,
+      "median": 0.345458,
+      "metric": "updates: export all",
+      "min": 0.33349999999999996,
+      "unit": "ms",
+      "values": [
+        0.336041,
+        0.345458,
+        0.376,
+        0.33349999999999996,
+        0.348208
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "seph-blog1",
+      "library": "Yrs",
+      "max": 217670.0,
+      "median": 217670.0,
+      "metric": "updates: size",
+      "min": 217670.0,
+      "unit": "bytes",
+      "values": [
+        217670.0,
+        217670.0,
+        217670.0,
+        217670.0,
+        217670.0
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "seph-blog1",
+      "library": "Yrs",
+      "max": 3.485416,
+      "median": 3.452125,
+      "metric": "updates: import into a new replica, to the text",
+      "min": 3.389708,
+      "unit": "ms",
+      "values": [
+        3.389708,
+        3.424292,
+        3.452125,
+        3.485416,
+        3.4696670000000003
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "seph-blog1",
+      "library": "Loro",
+      "max": 64.14875,
+      "median": 63.228125,
+      "metric": "apply, a transaction per edit",
+      "min": 63.13329199999999,
+      "unit": "ms",
+      "values": [
+        64.14875,
+        63.13329199999999,
+        63.228125,
+        63.45774999999999,
+        63.201499999999996
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "seph-blog1",
+      "library": "Loro",
+      "max": 2942921.0,
+      "median": 2942921.0,
+      "metric": "memory held after the edits",
+      "min": 2942921.0,
+      "unit": "bytes",
+      "values": [
+        2942921.0,
+        2942921.0,
+        2942921.0,
+        2942921.0,
+        2942921.0
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "seph-blog1",
+      "library": "Loro",
+      "max": 27.158749999999998,
+      "median": 27.109583999999998,
+      "metric": "apply, all in one transaction",
+      "min": 26.761125,
+      "unit": "ms",
+      "values": [
+        27.109583999999998,
+        26.982292,
+        26.761125,
+        27.114083,
+        27.158749999999998
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "seph-blog1",
+      "library": "Loro",
+      "max": 4.009459,
+      "median": 3.406375,
+      "metric": "snapshot: encode",
+      "min": 3.357958,
+      "unit": "ms",
+      "values": [
+        4.009459,
+        3.357958,
+        3.430708,
+        3.374958,
+        3.406375
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "seph-blog1",
+      "library": "Loro",
+      "max": 327545.0,
+      "median": 327545.0,
+      "metric": "snapshot: size",
+      "min": 327545.0,
+      "unit": "bytes",
+      "values": [
+        327545.0,
+        327545.0,
+        327545.0,
+        327545.0,
+        327545.0
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "seph-blog1",
+      "library": "Loro",
+      "max": 0.221416,
+      "median": 0.21662499999999998,
+      "metric": "snapshot: load, to the text",
+      "min": 0.21470899999999998,
+      "unit": "ms",
+      "values": [
+        0.21662499999999998,
+        0.21766600000000003,
+        0.21579199999999998,
+        0.21470899999999998,
+        0.221416
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "seph-blog1",
+      "library": "Loro",
+      "max": 493852.0,
+      "median": 493852.0,
+      "metric": "memory held after a load",
+      "min": 493852.0,
+      "unit": "bytes",
+      "values": [
+        493852.0,
+        493852.0,
+        493852.0,
+        493852.0,
+        493852.0
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "seph-blog1",
+      "library": "Loro",
+      "max": 0.218333,
+      "median": 0.207916,
+      "metric": "updates: export all",
+      "min": 0.20375,
+      "unit": "ms",
+      "values": [
+        0.20375,
+        0.218333,
+        0.205875,
+        0.207916,
+        0.214333
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "seph-blog1",
+      "library": "Loro",
+      "max": 345356.0,
+      "median": 345356.0,
+      "metric": "updates: size",
+      "min": 345356.0,
+      "unit": "bytes",
+      "values": [
+        345356.0,
+        345356.0,
+        345356.0,
+        345356.0,
+        345356.0
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "seph-blog1",
+      "library": "Loro",
+      "max": 7.5050419999999995,
+      "median": 7.383209,
+      "metric": "updates: import into a new replica, to the text",
+      "min": 7.333,
+      "unit": "ms",
+      "values": [
+        7.333,
+        7.381375,
+        7.383209,
+        7.4425419999999995,
+        7.5050419999999995
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "rustcode",
+      "library": "iw-crdt",
+      "max": 19.201666999999997,
+      "median": 19.102500000000003,
+      "metric": "apply, a transaction per edit",
+      "min": 18.875708000000003,
+      "unit": "ms",
+      "values": [
+        18.875708000000003,
+        19.150916,
+        19.201666999999997,
+        19.102500000000003,
+        19.085958
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "rustcode",
+      "library": "iw-crdt",
+      "max": 6023128.0,
+      "median": 6023128.0,
+      "metric": "memory held after the edits",
+      "min": 6023128.0,
+      "unit": "bytes",
+      "values": [
+        6023128.0,
+        6023128.0,
+        6023128.0,
+        6023128.0,
+        6023128.0
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "rustcode",
+      "library": "iw-crdt",
+      "max": 18.163958,
+      "median": 18.075333,
+      "metric": "apply, all in one transaction",
+      "min": 17.806042,
+      "unit": "ms",
+      "values": [
+        17.806042,
+        18.130917,
+        18.163958,
+        18.075333,
+        18.053959000000003
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "rustcode",
+      "library": "iw-crdt",
+      "max": 2.059208,
+      "median": 2.03425,
+      "metric": "snapshot: encode",
+      "min": 2.013667,
+      "unit": "ms",
+      "values": [
+        2.038625,
+        2.013667,
+        2.017834,
+        2.059208,
+        2.03425
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "rustcode",
+      "library": "iw-crdt",
+      "max": 825540.0,
+      "median": 825540.0,
+      "metric": "snapshot: size",
+      "min": 825540.0,
+      "unit": "bytes",
+      "values": [
+        825540.0,
+        825540.0,
+        825540.0,
+        825540.0,
+        825540.0
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "rustcode",
+      "library": "iw-crdt",
+      "max": 18.593042,
+      "median": 17.948042,
+      "metric": "snapshot: load, to the text",
+      "min": 17.772042,
+      "unit": "ms",
+      "values": [
+        17.930249999999997,
+        18.189792,
+        17.948042,
+        18.593042,
+        17.772042
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "rustcode",
+      "library": "iw-crdt",
+      "max": 5876746.0,
+      "median": 5876746.0,
+      "metric": "memory held after a load",
+      "min": 5876746.0,
+      "unit": "bytes",
+      "values": [
+        5876746.0,
+        5876746.0,
+        5876746.0,
+        5876746.0,
+        5876746.0
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "rustcode",
+      "library": "iw-crdt",
+      "max": 0.616167,
+      "median": 0.600792,
+      "metric": "updates: export all",
+      "min": 0.590833,
+      "unit": "ms",
+      "values": [
+        0.616167,
+        0.600792,
+        0.590833,
+        0.601333,
+        0.592125
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "rustcode",
+      "library": "iw-crdt",
+      "max": 825536.0,
+      "median": 825536.0,
+      "metric": "updates: size",
+      "min": 825536.0,
+      "unit": "bytes",
+      "values": [
+        825536.0,
+        825536.0,
+        825536.0,
+        825536.0,
+        825536.0
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "rustcode",
+      "library": "iw-crdt",
+      "max": 17.149375000000003,
+      "median": 16.482542,
+      "metric": "updates: import into a new replica, to the text",
+      "min": 16.151666,
+      "unit": "ms",
+      "values": [
+        16.151666,
+        16.536915999999998,
+        16.482542,
+        17.149375000000003,
+        16.226750000000003
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "rustcode",
+      "library": "Yrs",
+      "max": 671.26,
+      "median": 669.9745409999999,
+      "metric": "apply, a transaction per edit",
+      "min": 667.7112079999999,
+      "unit": "ms",
+      "values": [
+        669.9745409999999,
+        670.407959,
+        671.26,
+        669.474291,
+        667.7112079999999
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "rustcode",
+      "library": "Yrs",
+      "max": 2064161.0,
+      "median": 2064161.0,
+      "metric": "memory held after the edits",
+      "min": 2064161.0,
+      "unit": "bytes",
+      "values": [
+        2064161.0,
+        2064161.0,
+        2064161.0,
+        2064161.0,
+        2064161.0
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "rustcode",
+      "library": "Yrs",
+      "max": 2078.259459,
+      "median": 2072.145917,
+      "metric": "apply, all in one transaction",
+      "min": 2055.619416,
+      "unit": "ms",
+      "values": [
+        2055.619416,
+        2062.649208,
+        2073.954125,
+        2078.259459,
+        2072.145917
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "rustcode",
+      "library": "Yrs",
+      "max": 0.38537499999999997,
+      "median": 0.372834,
+      "metric": "snapshot: encode",
+      "min": 0.332,
+      "unit": "ms",
+      "values": [
+        0.372834,
+        0.332,
+        0.347959,
+        0.38537499999999997,
+        0.380583
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "rustcode",
+      "library": "Yrs",
+      "max": 109113.0,
+      "median": 109113.0,
+      "metric": "snapshot: size",
+      "min": 109113.0,
+      "unit": "bytes",
+      "values": [
+        109113.0,
+        109113.0,
+        109113.0,
+        109113.0,
+        109113.0
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "rustcode",
+      "library": "Yrs",
+      "max": 168504.0,
+      "median": 168504.0,
+      "metric": "snapshot: size in Yrs's v1 encoding",
+      "min": 168504.0,
+      "unit": "bytes",
+      "values": [
+        168504.0,
+        168504.0,
+        168504.0,
+        168504.0,
+        168504.0
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "rustcode",
+      "library": "Yrs",
+      "max": 2.074083,
+      "median": 2.053042,
+      "metric": "snapshot: load, to the text",
+      "min": 2.026167,
+      "unit": "ms",
+      "values": [
+        2.026167,
+        2.053042,
+        2.067458,
+        2.074083,
+        2.052042
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "rustcode",
+      "library": "Yrs",
+      "max": 2063262.0,
+      "median": 2063262.0,
+      "metric": "memory held after a load",
+      "min": 2063262.0,
+      "unit": "bytes",
+      "values": [
+        2063262.0,
+        2063262.0,
+        2063262.0,
+        2063262.0,
+        2063262.0
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "rustcode",
+      "library": "Yrs",
+      "max": 0.201041,
+      "median": 0.19574999999999998,
+      "metric": "updates: export all",
+      "min": 0.19425,
+      "unit": "ms",
+      "values": [
+        0.19574999999999998,
+        0.19425,
+        0.19504200000000002,
+        0.201041,
+        0.196041
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "rustcode",
+      "library": "Yrs",
+      "max": 168504.0,
+      "median": 168504.0,
+      "metric": "updates: size",
+      "min": 168504.0,
+      "unit": "bytes",
+      "values": [
+        168504.0,
+        168504.0,
+        168504.0,
+        168504.0,
+        168504.0
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "rustcode",
+      "library": "Yrs",
+      "max": 1.9655829999999999,
+      "median": 1.940417,
+      "metric": "updates: import into a new replica, to the text",
+      "min": 1.913667,
+      "unit": "ms",
+      "values": [
+        1.913667,
+        1.942833,
+        1.940417,
+        1.9655829999999999,
+        1.929334
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "rustcode",
+      "library": "Loro",
+      "max": 23.584,
+      "median": 23.472666999999998,
+      "metric": "apply, a transaction per edit",
+      "min": 23.362792,
+      "unit": "ms",
+      "values": [
+        23.362792,
+        23.456958,
+        23.584,
+        23.582625,
+        23.472666999999998
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "rustcode",
+      "library": "Loro",
+      "max": 2574097.0,
+      "median": 2574097.0,
+      "metric": "memory held after the edits",
+      "min": 2574097.0,
+      "unit": "bytes",
+      "values": [
+        2574097.0,
+        2574097.0,
+        2574097.0,
+        2574097.0,
+        2574097.0
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "rustcode",
+      "library": "Loro",
+      "max": 13.773957999999999,
+      "median": 13.694125,
+      "metric": "apply, all in one transaction",
+      "min": 13.546834,
+      "unit": "ms",
+      "values": [
+        13.623750000000001,
+        13.546834,
+        13.715292,
+        13.773957999999999,
+        13.694125
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "rustcode",
+      "library": "Loro",
+      "max": 3.292583,
+      "median": 3.2727500000000003,
+      "metric": "snapshot: encode",
+      "min": 3.251917,
+      "unit": "ms",
+      "values": [
+        3.2755,
+        3.251917,
+        3.2727500000000003,
+        3.292583,
+        3.271792
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "rustcode",
+      "library": "Loro",
+      "max": 355086.0,
+      "median": 355086.0,
+      "metric": "snapshot: size",
+      "min": 355086.0,
+      "unit": "bytes",
+      "values": [
+        355086.0,
+        355086.0,
+        355086.0,
+        355086.0,
+        355086.0
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "rustcode",
+      "library": "Loro",
+      "max": 0.263875,
+      "median": 0.256083,
+      "metric": "snapshot: load, to the text",
+      "min": 0.24445800000000004,
+      "unit": "ms",
+      "values": [
+        0.24445800000000004,
+        0.258459,
+        0.25133300000000003,
+        0.256083,
+        0.263875
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "rustcode",
+      "library": "Loro",
+      "max": 628277.0,
+      "median": 628277.0,
+      "metric": "memory held after a load",
+      "min": 628257.0,
+      "unit": "bytes",
+      "values": [
+        628277.0,
+        628277.0,
+        628257.0,
+        628277.0,
+        628277.0
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "rustcode",
+      "library": "Loro",
+      "max": 0.387542,
+      "median": 0.372875,
+      "metric": "updates: export all",
+      "min": 0.36570899999999995,
+      "unit": "ms",
+      "values": [
+        0.372875,
+        0.368833,
+        0.36570899999999995,
+        0.387542,
+        0.372875
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "rustcode",
+      "library": "Loro",
+      "max": 626650.0,
+      "median": 626650.0,
+      "metric": "updates: size",
+      "min": 626650.0,
+      "unit": "bytes",
+      "values": [
+        626650.0,
+        626650.0,
+        626650.0,
+        626650.0,
+        626650.0
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "rustcode",
+      "library": "Loro",
+      "max": 6.88525,
+      "median": 6.835708,
+      "metric": "updates: import into a new replica, to the text",
+      "min": 6.8129159999999995,
+      "unit": "ms",
+      "values": [
+        6.813792,
+        6.8129159999999995,
+        6.835708,
+        6.88525,
+        6.837000000000001
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "sveltecomponent",
+      "library": "iw-crdt",
+      "max": 9.388459,
+      "median": 9.163833,
+      "metric": "apply, a transaction per edit",
+      "min": 9.094583,
+      "unit": "ms",
+      "values": [
+        9.157083,
+        9.094583,
+        9.163833,
+        9.194125,
+        9.388459
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "sveltecomponent",
+      "library": "iw-crdt",
+      "max": 2689043.0,
+      "median": 2689043.0,
+      "metric": "memory held after the edits",
+      "min": 2689043.0,
+      "unit": "bytes",
+      "values": [
+        2689043.0,
+        2689043.0,
+        2689043.0,
+        2689043.0,
+        2689043.0
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "sveltecomponent",
+      "library": "iw-crdt",
+      "max": 8.561792,
+      "median": 8.461417,
+      "metric": "apply, all in one transaction",
+      "min": 8.394458,
+      "unit": "ms",
+      "values": [
+        8.394458,
+        8.424709,
+        8.494166,
+        8.461417,
+        8.561792
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "sveltecomponent",
+      "library": "iw-crdt",
+      "max": 0.682041,
+      "median": 0.6749580000000001,
+      "metric": "snapshot: encode",
+      "min": 0.671,
+      "unit": "ms",
+      "values": [
+        0.6741670000000001,
+        0.679292,
+        0.6749580000000001,
+        0.671,
+        0.682041
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "sveltecomponent",
+      "library": "iw-crdt",
+      "max": 230573.0,
+      "median": 230573.0,
+      "metric": "snapshot: size",
+      "min": 230573.0,
+      "unit": "bytes",
+      "values": [
+        230573.0,
+        230573.0,
+        230573.0,
+        230573.0,
+        230573.0
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "sveltecomponent",
+      "library": "iw-crdt",
+      "max": 8.121583,
+      "median": 7.890750000000001,
+      "metric": "snapshot: load, to the text",
+      "min": 7.828375,
+      "unit": "ms",
+      "values": [
+        7.890750000000001,
+        7.863,
+        7.985083,
+        7.828375,
+        8.121583
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "sveltecomponent",
+      "library": "iw-crdt",
+      "max": 2624151.0,
+      "median": 2624151.0,
+      "metric": "memory held after a load",
+      "min": 2624151.0,
+      "unit": "bytes",
+      "values": [
+        2624151.0,
+        2624151.0,
+        2624151.0,
+        2624151.0,
+        2624151.0
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "sveltecomponent",
+      "library": "iw-crdt",
+      "max": 0.275167,
+      "median": 0.266208,
+      "metric": "updates: export all",
+      "min": 0.263791,
+      "unit": "ms",
+      "values": [
+        0.275167,
+        0.263791,
+        0.266,
+        0.266208,
+        0.26929200000000003
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "sveltecomponent",
+      "library": "iw-crdt",
+      "max": 230569.0,
+      "median": 230569.0,
+      "metric": "updates: size",
+      "min": 230569.0,
+      "unit": "bytes",
+      "values": [
+        230569.0,
+        230569.0,
+        230569.0,
+        230569.0,
+        230569.0
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "sveltecomponent",
+      "library": "iw-crdt",
+      "max": 7.593833,
+      "median": 7.422,
+      "metric": "updates: import into a new replica, to the text",
+      "min": 7.39375,
+      "unit": "ms",
+      "values": [
+        7.400875,
+        7.39375,
+        7.552625,
+        7.422,
+        7.593833
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "sveltecomponent",
+      "library": "Yrs",
+      "max": 203.60179200000002,
+      "median": 201.919458,
+      "metric": "apply, a transaction per edit",
+      "min": 199.604959,
+      "unit": "ms",
+      "values": [
+        201.892334,
+        202.205042,
+        199.604959,
+        201.919458,
+        203.60179200000002
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "sveltecomponent",
+      "library": "Yrs",
+      "max": 956814.0,
+      "median": 956814.0,
+      "metric": "memory held after the edits",
+      "min": 956814.0,
+      "unit": "bytes",
+      "values": [
+        956814.0,
+        956814.0,
+        956814.0,
+        956814.0,
+        956814.0
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "sveltecomponent",
+      "library": "Yrs",
+      "max": 693.577083,
+      "median": 611.000875,
+      "metric": "apply, all in one transaction",
+      "min": 606.685334,
+      "unit": "ms",
+      "values": [
+        615.8249999999999,
+        607.009833,
+        606.685334,
+        611.000875,
+        693.577083
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "sveltecomponent",
+      "library": "Yrs",
+      "max": 0.207375,
+      "median": 0.157,
+      "metric": "snapshot: encode",
+      "min": 0.138292,
+      "unit": "ms",
+      "values": [
+        0.169583,
+        0.157,
+        0.142708,
+        0.138292,
+        0.207375
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "sveltecomponent",
+      "library": "Yrs",
+      "max": 36837.0,
+      "median": 36837.0,
+      "metric": "snapshot: size",
+      "min": 36837.0,
+      "unit": "bytes",
+      "values": [
+        36837.0,
+        36837.0,
+        36837.0,
+        36837.0,
+        36837.0
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "sveltecomponent",
+      "library": "Yrs",
+      "max": 62100.0,
+      "median": 62100.0,
+      "metric": "snapshot: size in Yrs's v1 encoding",
+      "min": 62100.0,
+      "unit": "bytes",
+      "values": [
+        62100.0,
+        62100.0,
+        62100.0,
+        62100.0,
+        62100.0
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "sveltecomponent",
+      "library": "Yrs",
+      "max": 1.0727090000000001,
+      "median": 0.8809999999999999,
+      "metric": "snapshot: load, to the text",
+      "min": 0.873875,
+      "unit": "ms",
+      "values": [
+        1.0727090000000001,
+        0.8809999999999999,
+        0.877917,
+        0.873875,
+        0.904084
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "sveltecomponent",
+      "library": "Yrs",
+      "max": 956162.0,
+      "median": 956162.0,
+      "metric": "memory held after a load",
+      "min": 956162.0,
+      "unit": "bytes",
+      "values": [
+        956162.0,
+        956162.0,
+        956162.0,
+        956162.0,
+        956162.0
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "sveltecomponent",
+      "library": "Yrs",
+      "max": 0.10120799999999999,
+      "median": 0.07875,
+      "metric": "updates: export all",
+      "min": 0.076583,
+      "unit": "ms",
+      "values": [
+        0.10120799999999999,
+        0.07875,
+        0.076583,
+        0.0775,
+        0.091291
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "sveltecomponent",
+      "library": "Yrs",
+      "max": 62100.0,
+      "median": 62100.0,
+      "metric": "updates: size",
+      "min": 62100.0,
+      "unit": "bytes",
+      "values": [
+        62100.0,
+        62100.0,
+        62100.0,
+        62100.0,
+        62100.0
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "sveltecomponent",
+      "library": "Yrs",
+      "max": 0.992834,
+      "median": 0.7975420000000001,
+      "metric": "updates: import into a new replica, to the text",
+      "min": 0.7896249999999999,
+      "unit": "ms",
+      "values": [
+        0.992834,
+        0.7896249999999999,
+        0.796959,
+        0.7975420000000001,
+        0.8352499999999999
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "sveltecomponent",
+      "library": "Loro",
+      "max": 14.166958000000001,
+      "median": 11.329542,
+      "metric": "apply, a transaction per edit",
+      "min": 11.2745,
+      "unit": "ms",
+      "values": [
+        14.166958000000001,
+        11.2745,
+        11.505167,
+        11.307084,
+        11.329542
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "sveltecomponent",
+      "library": "Loro",
+      "max": 1109313.0,
+      "median": 1109313.0,
+      "metric": "memory held after the edits",
+      "min": 1109313.0,
+      "unit": "bytes",
+      "values": [
+        1109313.0,
+        1109313.0,
+        1109313.0,
+        1109313.0,
+        1109313.0
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "sveltecomponent",
+      "library": "Loro",
+      "max": 6.46375,
+      "median": 6.210958,
+      "metric": "apply, all in one transaction",
+      "min": 6.130875,
+      "unit": "ms",
+      "values": [
+        6.210958,
+        6.2060830000000005,
+        6.46375,
+        6.130875,
+        6.343208000000001
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "sveltecomponent",
+      "library": "Loro",
+      "max": 1.4155000000000002,
+      "median": 1.3302500000000002,
+      "metric": "snapshot: encode",
+      "min": 1.320625,
+      "unit": "ms",
+      "values": [
+        1.3302500000000002,
+        1.320625,
+        1.4155000000000002,
+        1.332041,
+        1.326208
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "sveltecomponent",
+      "library": "Loro",
+      "max": 112599.0,
+      "median": 112599.0,
+      "metric": "snapshot: size",
+      "min": 112599.0,
+      "unit": "bytes",
+      "values": [
+        112599.0,
+        112599.0,
+        112599.0,
+        112599.0,
+        112599.0
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "sveltecomponent",
+      "library": "Loro",
+      "max": 0.10775,
+      "median": 0.09979199999999999,
+      "metric": "snapshot: load, to the text",
+      "min": 0.092959,
+      "unit": "ms",
+      "values": [
+        0.092959,
+        0.093209,
+        0.10775,
+        0.100375,
+        0.09979199999999999
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "sveltecomponent",
+      "library": "Loro",
+      "max": 179241.0,
+      "median": 179241.0,
+      "metric": "memory held after a load",
+      "min": 179241.0,
+      "unit": "bytes",
+      "values": [
+        179241.0,
+        179241.0,
+        179241.0,
+        179241.0,
+        179241.0
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "sveltecomponent",
+      "library": "Loro",
+      "max": 0.111583,
+      "median": 0.10354200000000001,
+      "metric": "updates: export all",
+      "min": 0.098875,
+      "unit": "ms",
+      "values": [
+        0.110083,
+        0.098875,
+        0.111583,
+        0.10354200000000001,
+        0.102834
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "sveltecomponent",
+      "library": "Loro",
+      "max": 145086.0,
+      "median": 145086.0,
+      "metric": "updates: size",
+      "min": 145086.0,
+      "unit": "bytes",
+      "values": [
+        145086.0,
+        145086.0,
+        145086.0,
+        145086.0,
+        145086.0
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "sveltecomponent",
+      "library": "Loro",
+      "max": 3.3576669999999997,
+      "median": 3.317792,
+      "metric": "updates: import into a new replica, to the text",
+      "min": 3.2955419999999997,
+      "unit": "ms",
+      "values": [
+        3.31975,
+        3.2955419999999997,
+        3.3576669999999997,
+        3.317792,
+        3.3089999999999997
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "json-crdt-patch",
+      "library": "iw-crdt",
+      "max": 7.865333000000001,
+      "median": 7.131832999999999,
+      "metric": "apply, a transaction per edit",
+      "min": 7.0905,
+      "unit": "ms",
+      "values": [
+        7.196667000000001,
+        7.095416999999999,
+        7.0905,
+        7.131832999999999,
+        7.865333000000001
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "json-crdt-patch",
+      "library": "iw-crdt",
+      "max": 2161563.0,
+      "median": 2161563.0,
+      "metric": "memory held after the edits",
+      "min": 2161563.0,
+      "unit": "bytes",
+      "values": [
+        2161563.0,
+        2161563.0,
+        2161563.0,
+        2161563.0,
+        2161563.0
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "json-crdt-patch",
+      "library": "iw-crdt",
+      "max": 6.710875,
+      "median": 6.4075,
+      "metric": "apply, all in one transaction",
+      "min": 6.3488750000000005,
+      "unit": "ms",
+      "values": [
+        6.3488750000000005,
+        6.37825,
+        6.4075,
+        6.435125,
+        6.710875
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "json-crdt-patch",
+      "library": "iw-crdt",
+      "max": 0.586333,
+      "median": 0.517875,
+      "metric": "snapshot: encode",
+      "min": 0.5153329999999999,
+      "unit": "ms",
+      "values": [
+        0.5373749999999999,
+        0.5153329999999999,
+        0.517875,
+        0.517,
+        0.586333
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "json-crdt-patch",
+      "library": "iw-crdt",
+      "max": 180267.0,
+      "median": 180267.0,
+      "metric": "snapshot: size",
+      "min": 180267.0,
+      "unit": "bytes",
+      "values": [
+        180267.0,
+        180267.0,
+        180267.0,
+        180267.0,
+        180267.0
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "json-crdt-patch",
+      "library": "iw-crdt",
+      "max": 5.404208,
+      "median": 5.281125,
+      "metric": "snapshot: load, to the text",
+      "min": 5.188542,
+      "unit": "ms",
+      "values": [
+        5.281125,
+        5.188542,
+        5.250333,
+        5.3155,
+        5.404208
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "json-crdt-patch",
+      "library": "iw-crdt",
+      "max": 2104097.0,
+      "median": 2104097.0,
+      "metric": "memory held after a load",
+      "min": 2104097.0,
+      "unit": "bytes",
+      "values": [
+        2104097.0,
+        2104097.0,
+        2104097.0,
+        2104097.0,
+        2104097.0
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "json-crdt-patch",
+      "library": "iw-crdt",
+      "max": 0.208584,
+      "median": 0.186666,
+      "metric": "updates: export all",
+      "min": 0.184458,
+      "unit": "ms",
+      "values": [
+        0.186666,
+        0.185834,
+        0.184458,
+        0.1905,
+        0.208584
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "json-crdt-patch",
+      "library": "iw-crdt",
+      "max": 180263.0,
+      "median": 180263.0,
+      "metric": "updates: size",
+      "min": 180263.0,
+      "unit": "bytes",
+      "values": [
+        180263.0,
+        180263.0,
+        180263.0,
+        180263.0,
+        180263.0
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "json-crdt-patch",
+      "library": "iw-crdt",
+      "max": 5.055333,
+      "median": 4.994791,
+      "metric": "updates: import into a new replica, to the text",
+      "min": 4.904625,
+      "unit": "ms",
+      "values": [
+        4.9180839999999995,
+        4.904625,
+        5.055333,
+        5.0079579999999995,
+        4.994791
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "json-crdt-patch",
+      "library": "Yrs",
+      "max": 128.717375,
+      "median": 117.86275,
+      "metric": "apply, a transaction per edit",
+      "min": 113.088208,
+      "unit": "ms",
+      "values": [
+        128.717375,
+        118.3125,
+        117.86275,
+        113.088208,
+        116.18175
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "json-crdt-patch",
+      "library": "Yrs",
+      "max": 770336.0,
+      "median": 770336.0,
+      "metric": "memory held after the edits",
+      "min": 770336.0,
+      "unit": "bytes",
+      "values": [
+        770336.0,
+        770336.0,
+        770336.0,
+        770336.0,
+        770336.0
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "json-crdt-patch",
+      "library": "Yrs",
+      "max": 458.817834,
+      "median": 424.570125,
+      "metric": "apply, all in one transaction",
+      "min": 416.91166699999997,
+      "unit": "ms",
+      "values": [
+        458.817834,
+        422.042958,
+        430.206916,
+        416.91166699999997,
+        424.570125
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "json-crdt-patch",
+      "library": "Yrs",
+      "max": 0.230375,
+      "median": 0.19487500000000002,
+      "metric": "snapshot: encode",
+      "min": 0.176792,
+      "unit": "ms",
+      "values": [
+        0.201959,
+        0.230375,
+        0.186084,
+        0.19487500000000002,
+        0.176792
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "json-crdt-patch",
+      "library": "Yrs",
+      "max": 68871.0,
+      "median": 68871.0,
+      "metric": "snapshot: size",
+      "min": 68871.0,
+      "unit": "bytes",
+      "values": [
+        68871.0,
+        68871.0,
+        68871.0,
+        68871.0,
+        68871.0
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "json-crdt-patch",
+      "library": "Yrs",
+      "max": 89152.0,
+      "median": 89152.0,
+      "metric": "snapshot: size in Yrs's v1 encoding",
+      "min": 89152.0,
+      "unit": "bytes",
+      "values": [
+        89152.0,
+        89152.0,
+        89152.0,
+        89152.0,
+        89152.0
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "json-crdt-patch",
+      "library": "Yrs",
+      "max": 0.9175,
+      "median": 0.887,
+      "metric": "snapshot: load, to the text",
+      "min": 0.873583,
+      "unit": "ms",
+      "values": [
+        0.9175,
+        0.8956660000000001,
+        0.878417,
+        0.887,
+        0.873583
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "json-crdt-patch",
+      "library": "Yrs",
+      "max": 768352.0,
+      "median": 768352.0,
+      "metric": "memory held after a load",
+      "min": 768352.0,
+      "unit": "bytes",
+      "values": [
+        768352.0,
+        768352.0,
+        768352.0,
+        768352.0,
+        768352.0
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "json-crdt-patch",
+      "library": "Yrs",
+      "max": 0.10825,
+      "median": 0.10516700000000001,
+      "metric": "updates: export all",
+      "min": 0.098375,
+      "unit": "ms",
+      "values": [
+        0.10825,
+        0.105375,
+        0.10516700000000001,
+        0.098375,
+        0.099042
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "json-crdt-patch",
+      "library": "Yrs",
+      "max": 89152.0,
+      "median": 89152.0,
+      "metric": "updates: size",
+      "min": 89152.0,
+      "unit": "bytes",
+      "values": [
+        89152.0,
+        89152.0,
+        89152.0,
+        89152.0,
+        89152.0
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "json-crdt-patch",
+      "library": "Yrs",
+      "max": 0.97375,
+      "median": 0.8328749999999999,
+      "metric": "updates: import into a new replica, to the text",
+      "min": 0.812875,
+      "unit": "ms",
+      "values": [
+        0.8402499999999999,
+        0.8328749999999999,
+        0.812875,
+        0.82675,
+        0.97375
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "json-crdt-patch",
+      "library": "Loro",
+      "max": 9.74475,
+      "median": 9.696458999999999,
+      "metric": "apply, a transaction per edit",
+      "min": 9.613834,
+      "unit": "ms",
+      "values": [
+        9.74475,
+        9.665958,
+        9.613834,
+        9.713167,
+        9.696458999999999
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "json-crdt-patch",
+      "library": "Loro",
+      "max": 1017817.0,
+      "median": 1017817.0,
+      "metric": "memory held after the edits",
+      "min": 1017817.0,
+      "unit": "bytes",
+      "values": [
+        1017817.0,
+        1017817.0,
+        1017817.0,
+        1017817.0,
+        1017817.0
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "json-crdt-patch",
+      "library": "Loro",
+      "max": 4.559417,
+      "median": 4.5225409999999995,
+      "metric": "apply, all in one transaction",
+      "min": 4.4895830000000005,
+      "unit": "ms",
+      "values": [
+        4.552375,
+        4.505667,
+        4.4895830000000005,
+        4.559417,
+        4.5225409999999995
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "json-crdt-patch",
+      "library": "Loro",
+      "max": 1.010875,
+      "median": 0.9940829999999999,
+      "metric": "snapshot: encode",
+      "min": 0.976292,
+      "unit": "ms",
+      "values": [
+        0.9940829999999999,
+        0.9913750000000001,
+        1.010875,
+        0.976292,
+        0.9996670000000001
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "json-crdt-patch",
+      "library": "Loro",
+      "max": 84470.0,
+      "median": 84470.0,
+      "metric": "snapshot: size",
+      "min": 84470.0,
+      "unit": "bytes",
+      "values": [
+        84470.0,
+        84470.0,
+        84470.0,
+        84470.0,
+        84470.0
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "json-crdt-patch",
+      "library": "Loro",
+      "max": 0.132167,
+      "median": 0.12416599999999998,
+      "metric": "snapshot: load, to the text",
+      "min": 0.11558299999999999,
+      "unit": "ms",
+      "values": [
+        0.1235,
+        0.11558299999999999,
+        0.127458,
+        0.132167,
+        0.12416599999999998
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "json-crdt-patch",
+      "library": "Loro",
+      "max": 223603.0,
+      "median": 223603.0,
+      "metric": "memory held after a load",
+      "min": 223603.0,
+      "unit": "bytes",
+      "values": [
+        223603.0,
+        223603.0,
+        223603.0,
+        223603.0,
+        223603.0
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "json-crdt-patch",
+      "library": "Loro",
+      "max": 0.093167,
+      "median": 0.08462499999999999,
+      "metric": "updates: export all",
+      "min": 0.08075,
+      "unit": "ms",
+      "values": [
+        0.08462499999999999,
+        0.08075,
+        0.08529099999999999,
+        0.083583,
+        0.093167
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "json-crdt-patch",
+      "library": "Loro",
+      "max": 112828.0,
+      "median": 112828.0,
+      "metric": "updates: size",
+      "min": 112828.0,
+      "unit": "bytes",
+      "values": [
+        112828.0,
+        112828.0,
+        112828.0,
+        112828.0,
+        112828.0
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "json-crdt-patch",
+      "library": "Loro",
+      "max": 1.760333,
+      "median": 1.7493750000000001,
+      "metric": "updates: import into a new replica, to the text",
+      "min": 1.7404169999999999,
+      "unit": "ms",
+      "values": [
+        1.760333,
+        1.757334,
+        1.749333,
+        1.7404169999999999,
+        1.7493750000000001
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "json-crdt-blog-post",
+      "library": "iw-crdt",
+      "max": 5.766292,
+      "median": 5.595791,
+      "metric": "apply, a transaction per edit",
+      "min": 5.406375,
+      "unit": "ms",
+      "values": [
+        5.766292,
+        5.406375,
+        5.650416,
+        5.595791,
+        5.480542
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "json-crdt-blog-post",
+      "library": "iw-crdt",
+      "max": 1145027.0,
+      "median": 1145027.0,
+      "metric": "memory held after the edits",
+      "min": 1145027.0,
+      "unit": "bytes",
+      "values": [
+        1145027.0,
+        1145027.0,
+        1145027.0,
+        1145027.0,
+        1145027.0
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "json-crdt-blog-post",
+      "library": "iw-crdt",
+      "max": 4.915959,
+      "median": 4.830125,
+      "metric": "apply, all in one transaction",
+      "min": 4.8232919999999995,
+      "unit": "ms",
+      "values": [
+        4.915959,
+        4.866208,
+        4.830125,
+        4.8232919999999995,
+        4.8237499999999995
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "json-crdt-blog-post",
+      "library": "iw-crdt",
+      "max": 0.289459,
+      "median": 0.287125,
+      "metric": "snapshot: encode",
+      "min": 0.275667,
+      "unit": "ms",
+      "values": [
+        0.287667,
+        0.289459,
+        0.282542,
+        0.287125,
+        0.275667
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "json-crdt-blog-post",
+      "library": "iw-crdt",
+      "max": 91157.0,
+      "median": 91157.0,
+      "metric": "snapshot: size",
+      "min": 91157.0,
+      "unit": "bytes",
+      "values": [
+        91157.0,
+        91157.0,
+        91157.0,
+        91157.0,
+        91157.0
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "json-crdt-blog-post",
+      "library": "iw-crdt",
+      "max": 2.913291,
+      "median": 2.904375,
+      "metric": "snapshot: load, to the text",
+      "min": 2.823,
+      "unit": "ms",
+      "values": [
+        2.913291,
+        2.904375,
+        2.908542,
+        2.823,
+        2.8606249999999998
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "json-crdt-blog-post",
+      "library": "iw-crdt",
+      "max": 1118409.0,
+      "median": 1118409.0,
+      "metric": "memory held after a load",
+      "min": 1118409.0,
+      "unit": "bytes",
+      "values": [
+        1118409.0,
+        1118409.0,
+        1118409.0,
+        1118409.0,
+        1118409.0
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "json-crdt-blog-post",
+      "library": "iw-crdt",
+      "max": 0.113083,
+      "median": 0.108667,
+      "metric": "updates: export all",
+      "min": 0.10162500000000001,
+      "unit": "ms",
+      "values": [
+        0.113083,
+        0.1095,
+        0.10162500000000001,
+        0.108667,
+        0.108041
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "json-crdt-blog-post",
+      "library": "iw-crdt",
+      "max": 91153.0,
+      "median": 91153.0,
+      "metric": "updates: size",
+      "min": 91153.0,
+      "unit": "bytes",
+      "values": [
+        91153.0,
+        91153.0,
+        91153.0,
+        91153.0,
+        91153.0
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "json-crdt-blog-post",
+      "library": "iw-crdt",
+      "max": 2.689833,
+      "median": 2.637792,
+      "metric": "updates: import into a new replica, to the text",
+      "min": 2.5656250000000003,
+      "unit": "ms",
+      "values": [
+        2.6449160000000003,
+        2.637792,
+        2.689833,
+        2.5656250000000003,
+        2.5778749999999997
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "json-crdt-blog-post",
+      "library": "Yrs",
+      "max": 76.792875,
+      "median": 69.945375,
+      "metric": "apply, a transaction per edit",
+      "min": 67.614958,
+      "unit": "ms",
+      "values": [
+        76.792875,
+        69.945375,
+        67.614958,
+        69.76837499999999,
+        71.032417
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "json-crdt-blog-post",
+      "library": "Yrs",
+      "max": 509324.0,
+      "median": 509324.0,
+      "metric": "memory held after the edits",
+      "min": 509324.0,
+      "unit": "bytes",
+      "values": [
+        509324.0,
+        509324.0,
+        509324.0,
+        509324.0,
+        509324.0
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "json-crdt-blog-post",
+      "library": "Yrs",
+      "max": 449.529,
+      "median": 444.264584,
+      "metric": "apply, all in one transaction",
+      "min": 435.537416,
+      "unit": "ms",
+      "values": [
+        435.537416,
+        448.020083,
+        440.626541,
+        444.264584,
+        449.529
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "json-crdt-blog-post",
+      "library": "Yrs",
+      "max": 0.149334,
+      "median": 0.13012500000000002,
+      "metric": "snapshot: encode",
+      "min": 0.11950000000000001,
+      "unit": "ms",
+      "values": [
+        0.11950000000000001,
+        0.13012500000000002,
+        0.12441700000000001,
+        0.14075000000000001,
+        0.149334
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "json-crdt-blog-post",
+      "library": "Yrs",
+      "max": 43892.0,
+      "median": 43892.0,
+      "metric": "snapshot: size",
+      "min": 43892.0,
+      "unit": "bytes",
+      "values": [
+        43892.0,
+        43892.0,
+        43892.0,
+        43892.0,
+        43892.0
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "json-crdt-blog-post",
+      "library": "Yrs",
+      "max": 54644.0,
+      "median": 54644.0,
+      "metric": "snapshot: size in Yrs's v1 encoding",
+      "min": 54644.0,
+      "unit": "bytes",
+      "values": [
+        54644.0,
+        54644.0,
+        54644.0,
+        54644.0,
+        54644.0
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "json-crdt-blog-post",
+      "library": "Yrs",
+      "max": 0.6008330000000001,
+      "median": 0.55625,
+      "metric": "snapshot: load, to the text",
+      "min": 0.541,
+      "unit": "ms",
+      "values": [
+        0.55625,
+        0.547167,
+        0.541,
+        0.562917,
+        0.6008330000000001
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "json-crdt-blog-post",
+      "library": "Yrs",
+      "max": 507289.0,
+      "median": 507289.0,
+      "metric": "memory held after a load",
+      "min": 507289.0,
+      "unit": "bytes",
+      "values": [
+        507289.0,
+        507289.0,
+        507289.0,
+        507289.0,
+        507289.0
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "json-crdt-blog-post",
+      "library": "Yrs",
+      "max": 0.074167,
+      "median": 0.067209,
+      "metric": "updates: export all",
+      "min": 0.061166000000000005,
+      "unit": "ms",
+      "values": [
+        0.067209,
+        0.061166000000000005,
+        0.07029099999999999,
+        0.06275,
+        0.074167
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "json-crdt-blog-post",
+      "library": "Yrs",
+      "max": 54644.0,
+      "median": 54644.0,
+      "metric": "updates: size",
+      "min": 54644.0,
+      "unit": "bytes",
+      "values": [
+        54644.0,
+        54644.0,
+        54644.0,
+        54644.0,
+        54644.0
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "json-crdt-blog-post",
+      "library": "Yrs",
+      "max": 0.559875,
+      "median": 0.5119579999999999,
+      "metric": "updates: import into a new replica, to the text",
+      "min": 0.5036660000000001,
+      "unit": "ms",
+      "values": [
+        0.5119579999999999,
+        0.507833,
+        0.5036660000000001,
+        0.559875,
+        0.537084
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "json-crdt-blog-post",
+      "library": "Loro",
+      "max": 9.803416,
+      "median": 9.674040999999999,
+      "metric": "apply, a transaction per edit",
+      "min": 9.495375000000001,
+      "unit": "ms",
+      "values": [
+        9.495375000000001,
+        9.562417,
+        9.674040999999999,
+        9.803416,
+        9.706042
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "json-crdt-blog-post",
+      "library": "Loro",
+      "max": 604721.0,
+      "median": 604721.0,
+      "metric": "memory held after the edits",
+      "min": 604721.0,
+      "unit": "bytes",
+      "values": [
+        604721.0,
+        604721.0,
+        604721.0,
+        604721.0,
+        604721.0
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "json-crdt-blog-post",
+      "library": "Loro",
+      "max": 3.768708,
+      "median": 3.725959,
+      "metric": "apply, all in one transaction",
+      "min": 3.697,
+      "unit": "ms",
+      "values": [
+        3.697,
+        3.721958,
+        3.730334,
+        3.768708,
+        3.725959
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "json-crdt-blog-post",
+      "library": "Loro",
+      "max": 0.6302089999999999,
+      "median": 0.584167,
+      "metric": "snapshot: encode",
+      "min": 0.57675,
+      "unit": "ms",
+      "values": [
+        0.57975,
+        0.57675,
+        0.584167,
+        0.6302089999999999,
+        0.584291
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "json-crdt-blog-post",
+      "library": "Loro",
+      "max": 58037.0,
+      "median": 58037.0,
+      "metric": "snapshot: size",
+      "min": 58037.0,
+      "unit": "bytes",
+      "values": [
+        58037.0,
+        58037.0,
+        58037.0,
+        58037.0,
+        58037.0
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "json-crdt-blog-post",
+      "library": "Loro",
+      "max": 0.108834,
+      "median": 0.097334,
+      "metric": "snapshot: load, to the text",
+      "min": 0.093875,
+      "unit": "ms",
+      "values": [
+        0.093875,
+        0.095417,
+        0.097334,
+        0.108834,
+        0.09770799999999999
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "json-crdt-blog-post",
+      "library": "Loro",
+      "max": 158726.0,
+      "median": 158726.0,
+      "metric": "memory held after a load",
+      "min": 158726.0,
+      "unit": "bytes",
+      "values": [
+        158726.0,
+        158726.0,
+        158726.0,
+        158726.0,
+        158726.0
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "json-crdt-blog-post",
+      "library": "Loro",
+      "max": 0.051708,
+      "median": 0.04425,
+      "metric": "updates: export all",
+      "min": 0.0435,
+      "unit": "ms",
+      "values": [
+        0.051708,
+        0.0435,
+        0.04425,
+        0.044583000000000005,
+        0.044084
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "json-crdt-blog-post",
+      "library": "Loro",
+      "max": 55894.0,
+      "median": 55894.0,
+      "metric": "updates: size",
+      "min": 55894.0,
+      "unit": "bytes",
+      "values": [
+        55894.0,
+        55894.0,
+        55894.0,
+        55894.0,
+        55894.0
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "json-crdt-blog-post",
+      "library": "Loro",
+      "max": 0.939375,
+      "median": 0.9145,
+      "metric": "updates: import into a new replica, to the text",
+      "min": 0.9039999999999999,
+      "unit": "ms",
+      "values": [
+        0.9145,
+        0.9039999999999999,
+        0.9128339999999999,
+        0.939375,
+        0.928084
+      ],
+      "workload": "Editing traces"
+    },
+    {
+      "case": "friendsforever",
+      "library": "iw-crdt",
+      "max": 37.008041999999996,
+      "median": 34.925791999999994,
+      "metric": "replay: each agent's edits, the others' updates as the trace says",
+      "min": 33.902875,
+      "unit": "ms",
+      "values": [
+        33.902875,
+        34.690332999999995,
+        34.925791999999994,
+        35.416791,
+        37.008041999999996
+      ],
+      "workload": "Concurrent editing traces"
+    },
+    {
+      "case": "friendsforever",
+      "library": "iw-crdt",
+      "max": 946874.0,
+      "median": 946874.0,
+      "metric": "updates sent, together",
+      "min": 946874.0,
+      "unit": "bytes",
+      "values": [
+        946874.0,
+        946874.0,
+        946874.0,
+        946874.0,
+        946874.0
+      ],
+      "workload": "Concurrent editing traces"
+    },
+    {
+      "case": "friendsforever",
+      "library": "iw-crdt",
+      "max": 23.30475,
+      "median": 22.374583,
+      "metric": "merge: a new replica takes every update, one by one",
+      "min": 22.091542,
+      "unit": "ms",
+      "values": [
+        22.374583,
+        22.091542,
+        22.297500000000003,
+        22.771041999999998,
+        23.30475
+      ],
+      "workload": "Concurrent editing traces"
+    },
+    {
+      "case": "friendsforever",
+      "library": "iw-crdt",
+      "max": 1431175.0,
+      "median": 1431175.0,
+      "metric": "memory held after the merge",
+      "min": 1431175.0,
+      "unit": "bytes",
+      "values": [
+        1431175.0,
+        1431175.0,
+        1431175.0,
+        1431175.0,
+        1431175.0
+      ],
+      "workload": "Concurrent editing traces"
+    },
+    {
+      "case": "friendsforever",
+      "library": "iw-crdt",
+      "max": 0.26725000000000004,
+      "median": 0.266083,
+      "metric": "snapshot: encode",
+      "min": 0.264625,
+      "unit": "ms",
+      "values": [
+        0.264625,
+        0.265792,
+        0.26687500000000003,
+        0.26725000000000004,
+        0.266083
+      ],
+      "workload": "Concurrent editing traces"
+    },
+    {
+      "case": "friendsforever",
+      "library": "iw-crdt",
+      "max": 77663.0,
+      "median": 77663.0,
+      "metric": "snapshot: size",
+      "min": 77663.0,
+      "unit": "bytes",
+      "values": [
+        77663.0,
+        77663.0,
+        77663.0,
+        77663.0,
+        77663.0
+      ],
+      "workload": "Concurrent editing traces"
+    },
+    {
+      "case": "friendsforever",
+      "library": "iw-crdt",
+      "max": 3.7702500000000003,
+      "median": 3.711083,
+      "metric": "snapshot: load, to the text",
+      "min": 3.636875,
+      "unit": "ms",
+      "values": [
+        3.722083,
+        3.636875,
+        3.704167,
+        3.7702500000000003,
+        3.711083
+      ],
+      "workload": "Concurrent editing traces"
+    },
+    {
+      "case": "friendsforever",
+      "library": "iw-crdt",
+      "max": 1422431.0,
+      "median": 1422431.0,
+      "metric": "memory held after a load",
+      "min": 1422431.0,
+      "unit": "bytes",
+      "values": [
+        1422431.0,
+        1422431.0,
+        1422431.0,
+        1422431.0,
+        1422431.0
+      ],
+      "workload": "Concurrent editing traces"
+    },
+    {
+      "case": "friendsforever",
+      "library": "iw-crdt",
+      "max": 0.128416,
+      "median": 0.12141700000000001,
+      "metric": "updates: export all",
+      "min": 0.116292,
+      "unit": "ms",
+      "values": [
+        0.128416,
+        0.12141700000000001,
+        0.117834,
+        0.116292,
+        0.122209
+      ],
+      "workload": "Concurrent editing traces"
+    },
+    {
+      "case": "friendsforever",
+      "library": "iw-crdt",
+      "max": 77659.0,
+      "median": 77659.0,
+      "metric": "updates: size",
+      "min": 77659.0,
+      "unit": "bytes",
+      "values": [
+        77659.0,
+        77659.0,
+        77659.0,
+        77659.0,
+        77659.0
+      ],
+      "workload": "Concurrent editing traces"
+    },
+    {
+      "case": "friendsforever",
+      "library": "iw-crdt",
+      "max": 3.496583,
+      "median": 3.464459,
+      "metric": "updates: import into a new replica, to the text",
+      "min": 3.386583,
+      "unit": "ms",
+      "values": [
+        3.446833,
+        3.386583,
+        3.464459,
+        3.496583,
+        3.480375
+      ],
+      "workload": "Concurrent editing traces"
+    },
+    {
+      "case": "friendsforever",
+      "library": "Yrs",
+      "max": 92.5265,
+      "median": 91.365083,
+      "metric": "replay: each agent's edits, the others' updates as the trace says",
+      "min": 90.627584,
+      "unit": "ms",
+      "values": [
+        90.627584,
+        91.1095,
+        91.604375,
+        92.5265,
+        91.365083
+      ],
+      "workload": "Concurrent editing traces"
+    },
+    {
+      "case": "friendsforever",
+      "library": "Yrs",
+      "max": 362140.0,
+      "median": 362140.0,
+      "metric": "updates sent, together",
+      "min": 362140.0,
+      "unit": "bytes",
+      "values": [
+        362140.0,
+        362140.0,
+        362140.0,
+        362140.0,
+        362140.0
+      ],
+      "workload": "Concurrent editing traces"
+    },
+    {
+      "case": "friendsforever",
+      "library": "Yrs",
+      "max": 16.440208000000002,
+      "median": 15.730750000000002,
+      "metric": "merge: a new replica takes every update, one by one",
+      "min": 15.346292,
+      "unit": "ms",
+      "values": [
+        15.346292,
+        15.557542,
+        15.730750000000002,
+        15.739291,
+        16.440208000000002
+      ],
+      "workload": "Concurrent editing traces"
+    },
+    {
+      "case": "friendsforever",
+      "library": "Yrs",
+      "max": 432007.0,
+      "median": 432007.0,
+      "metric": "memory held after the merge",
+      "min": 432007.0,
+      "unit": "bytes",
+      "values": [
+        432007.0,
+        432007.0,
+        432007.0,
+        432007.0,
+        432007.0
+      ],
+      "workload": "Concurrent editing traces"
+    },
+    {
+      "case": "friendsforever",
+      "library": "Yrs",
+      "max": 0.11574999999999999,
+      "median": 0.11108299999999999,
+      "metric": "snapshot: encode",
+      "min": 0.107125,
+      "unit": "ms",
+      "values": [
+        0.107125,
+        0.11108299999999999,
+        0.109625,
+        0.11204199999999999,
+        0.11574999999999999
+      ],
+      "workload": "Concurrent editing traces"
+    },
+    {
+      "case": "friendsforever",
+      "library": "Yrs",
+      "max": 32957.0,
+      "median": 32957.0,
+      "metric": "snapshot: size",
+      "min": 32957.0,
+      "unit": "bytes",
+      "values": [
+        32957.0,
+        32957.0,
+        32957.0,
+        32957.0,
+        32957.0
+      ],
+      "workload": "Concurrent editing traces"
+    },
+    {
+      "case": "friendsforever",
+      "library": "Yrs",
+      "max": 38742.0,
+      "median": 38742.0,
+      "metric": "snapshot: size in Yrs's v1 encoding",
+      "min": 38742.0,
+      "unit": "bytes",
+      "values": [
+        38742.0,
+        38742.0,
+        38742.0,
+        38742.0,
+        38742.0
+      ],
+      "workload": "Concurrent editing traces"
+    },
+    {
+      "case": "friendsforever",
+      "library": "Yrs",
+      "max": 0.465459,
+      "median": 0.454541,
+      "metric": "snapshot: load, to the text",
+      "min": 0.446625,
+      "unit": "ms",
+      "values": [
+        0.446625,
+        0.459917,
+        0.465459,
+        0.44845799999999997,
+        0.454541
+      ],
+      "workload": "Concurrent editing traces"
+    },
+    {
+      "case": "friendsforever",
+      "library": "Yrs",
+      "max": 430297.0,
+      "median": 430297.0,
+      "metric": "memory held after a load",
+      "min": 430297.0,
+      "unit": "bytes",
+      "values": [
+        430297.0,
+        430297.0,
+        430297.0,
+        430297.0,
+        430297.0
+      ],
+      "workload": "Concurrent editing traces"
+    },
+    {
+      "case": "friendsforever",
+      "library": "Yrs",
+      "max": 0.055958999999999995,
+      "median": 0.053583,
+      "metric": "updates: export all",
+      "min": 0.051541000000000003,
+      "unit": "ms",
+      "values": [
+        0.051541000000000003,
+        0.054542,
+        0.053583,
+        0.053167,
+        0.055958999999999995
+      ],
+      "workload": "Concurrent editing traces"
+    },
+    {
+      "case": "friendsforever",
+      "library": "Yrs",
+      "max": 38742.0,
+      "median": 38742.0,
+      "metric": "updates: size",
+      "min": 38742.0,
+      "unit": "bytes",
+      "values": [
+        38742.0,
+        38742.0,
+        38742.0,
+        38742.0,
+        38742.0
+      ],
+      "workload": "Concurrent editing traces"
+    },
+    {
+      "case": "friendsforever",
+      "library": "Yrs",
+      "max": 0.426875,
+      "median": 0.411917,
+      "metric": "updates: import into a new replica, to the text",
+      "min": 0.394875,
+      "unit": "ms",
+      "values": [
+        0.426875,
+        0.394875,
+        0.401167,
+        0.411917,
+        0.416167
+      ],
+      "workload": "Concurrent editing traces"
+    },
+    {
+      "case": "friendsforever",
+      "library": "Loro",
+      "max": 861.3450419999999,
+      "median": 819.493666,
+      "metric": "replay: each agent's edits, the others' updates as the trace says",
+      "min": 814.6821669999999,
+      "unit": "ms",
+      "values": [
+        814.6821669999999,
+        819.493666,
+        817.5762090000001,
+        821.811584,
+        861.3450419999999
+      ],
+      "workload": "Concurrent editing traces"
+    },
+    {
+      "case": "friendsforever",
+      "library": "Loro",
+      "max": 2284777.0,
+      "median": 2284777.0,
+      "metric": "updates sent, together",
+      "min": 2284777.0,
+      "unit": "bytes",
+      "values": [
+        2284777.0,
+        2284777.0,
+        2284777.0,
+        2284777.0,
+        2284777.0
+      ],
+      "workload": "Concurrent editing traces"
+    },
+    {
+      "case": "friendsforever",
+      "library": "Loro",
+      "max": 712.302459,
+      "median": 680.844625,
+      "metric": "merge: a new replica takes every update, one by one",
+      "min": 673.511292,
+      "unit": "ms",
+      "values": [
+        673.511292,
+        681.463125,
+        679.4026250000001,
+        680.844625,
+        712.302459
+      ],
+      "workload": "Concurrent editing traces"
+    },
+    {
+      "case": "friendsforever",
+      "library": "Loro",
+      "max": 6495347.0,
+      "median": 6495347.0,
+      "metric": "memory held after the merge",
+      "min": 6495347.0,
+      "unit": "bytes",
+      "values": [
+        6495347.0,
+        6495347.0,
+        6495347.0,
+        6495347.0,
+        6495347.0
+      ],
+      "workload": "Concurrent editing traces"
+    },
+    {
+      "case": "friendsforever",
+      "library": "Loro",
+      "max": 2.330791,
+      "median": 2.2394160000000003,
+      "metric": "snapshot: encode",
+      "min": 2.175834,
+      "unit": "ms",
+      "values": [
+        2.2394160000000003,
+        2.2941670000000003,
+        2.191958,
+        2.175834,
+        2.330791
+      ],
+      "workload": "Concurrent editing traces"
+    },
+    {
+      "case": "friendsforever",
+      "library": "Loro",
+      "max": 72212.0,
+      "median": 72212.0,
+      "metric": "snapshot: size",
+      "min": 72212.0,
+      "unit": "bytes",
+      "values": [
+        72212.0,
+        72212.0,
+        72212.0,
+        72212.0,
+        72212.0
+      ],
+      "workload": "Concurrent editing traces"
+    },
+    {
+      "case": "friendsforever",
+      "library": "Loro",
+      "max": 0.11733299999999999,
+      "median": 0.11029199999999999,
+      "metric": "snapshot: load, to the text",
+      "min": 0.099875,
+      "unit": "ms",
+      "values": [
+        0.11029199999999999,
+        0.11529199999999999,
+        0.108792,
+        0.099875,
+        0.11733299999999999
+      ],
+      "workload": "Concurrent editing traces"
+    },
+    {
+      "case": "friendsforever",
+      "library": "Loro",
+      "max": 160529.0,
+      "median": 160529.0,
+      "metric": "memory held after a load",
+      "min": 160529.0,
+      "unit": "bytes",
+      "values": [
+        160529.0,
+        160529.0,
+        160529.0,
+        160529.0,
+        160529.0
+      ],
+      "workload": "Concurrent editing traces"
+    },
+    {
+      "case": "friendsforever",
+      "library": "Loro",
+      "max": 0.059,
+      "median": 0.053167,
+      "metric": "updates: export all",
+      "min": 0.050457999999999996,
+      "unit": "ms",
+      "values": [
+        0.055542,
+        0.050457999999999996,
+        0.053167,
+        0.052667000000000005,
+        0.059
+      ],
+      "workload": "Concurrent editing traces"
+    },
+    {
+      "case": "friendsforever",
+      "library": "Loro",
+      "max": 70717.0,
+      "median": 70717.0,
+      "metric": "updates: size",
+      "min": 70717.0,
+      "unit": "bytes",
+      "values": [
+        70717.0,
+        70717.0,
+        70717.0,
+        70717.0,
+        70717.0
+      ],
+      "workload": "Concurrent editing traces"
+    },
+    {
+      "case": "friendsforever",
+      "library": "Loro",
+      "max": 13.223333,
+      "median": 12.5185,
+      "metric": "updates: import into a new replica, to the text",
+      "min": 12.29625,
+      "unit": "ms",
+      "values": [
+        13.185958,
+        12.396042,
+        12.29625,
+        12.5185,
+        13.223333
+      ],
+      "workload": "Concurrent editing traces"
+    },
+    {
+      "case": "clownschool",
+      "library": "iw-crdt",
+      "max": 47.912042,
+      "median": 47.414083000000005,
+      "metric": "replay: each agent's edits, the others' updates as the trace says",
+      "min": 47.207959,
+      "unit": "ms",
+      "values": [
+        47.207959,
+        47.368708000000005,
+        47.414083000000005,
+        47.713625,
+        47.912042
+      ],
+      "workload": "Concurrent editing traces"
+    },
+    {
+      "case": "clownschool",
+      "library": "iw-crdt",
+      "max": 849655.0,
+      "median": 849655.0,
+      "metric": "updates sent, together",
+      "min": 849655.0,
+      "unit": "bytes",
+      "values": [
+        849655.0,
+        849655.0,
+        849655.0,
+        849655.0,
+        849655.0
+      ],
+      "workload": "Concurrent editing traces"
+    },
+    {
+      "case": "clownschool",
+      "library": "iw-crdt",
+      "max": 19.949250000000003,
+      "median": 19.900042,
+      "metric": "merge: a new replica takes every update, one by one",
+      "min": 19.689083,
+      "unit": "ms",
+      "values": [
+        19.906416999999998,
+        19.867708,
+        19.689083,
+        19.900042,
+        19.949250000000003
+      ],
+      "workload": "Concurrent editing traces"
+    },
+    {
+      "case": "clownschool",
+      "library": "iw-crdt",
+      "max": 734837.0,
+      "median": 734837.0,
+      "metric": "memory held after the merge",
+      "min": 734837.0,
+      "unit": "bytes",
+      "values": [
+        734837.0,
+        734837.0,
+        734837.0,
+        734837.0,
+        734837.0
+      ],
+      "workload": "Concurrent editing traces"
+    },
+    {
+      "case": "clownschool",
+      "library": "iw-crdt",
+      "max": 0.15937500000000002,
+      "median": 0.15804200000000002,
+      "metric": "snapshot: encode",
+      "min": 0.150583,
+      "unit": "ms",
+      "values": [
+        0.15937500000000002,
+        0.15804200000000002,
+        0.15787500000000002,
+        0.15812500000000002,
+        0.150583
+      ],
+      "workload": "Concurrent editing traces"
+    },
+    {
+      "case": "clownschool",
+      "library": "iw-crdt",
+      "max": 49352.0,
+      "median": 49352.0,
+      "metric": "snapshot: size",
+      "min": 49352.0,
+      "unit": "bytes",
+      "values": [
+        49352.0,
+        49352.0,
+        49352.0,
+        49352.0,
+        49352.0
+      ],
+      "workload": "Concurrent editing traces"
+    },
+    {
+      "case": "clownschool",
+      "library": "iw-crdt",
+      "max": 1.915791,
+      "median": 1.9016250000000001,
+      "metric": "snapshot: load, to the text",
+      "min": 1.86625,
+      "unit": "ms",
+      "values": [
+        1.86625,
+        1.911875,
+        1.875542,
+        1.9016250000000001,
+        1.915791
+      ],
+      "workload": "Concurrent editing traces"
+    },
+    {
+      "case": "clownschool",
+      "library": "iw-crdt",
+      "max": 716048.0,
+      "median": 716048.0,
+      "metric": "memory held after a load",
+      "min": 716048.0,
+      "unit": "bytes",
+      "values": [
+        716048.0,
+        716048.0,
+        716048.0,
+        716048.0,
+        716048.0
+      ],
+      "workload": "Concurrent editing traces"
+    },
+    {
+      "case": "clownschool",
+      "library": "iw-crdt",
+      "max": 0.082125,
+      "median": 0.08129199999999999,
+      "metric": "updates: export all",
+      "min": 0.07437500000000001,
+      "unit": "ms",
+      "values": [
+        0.082125,
+        0.081625,
+        0.08129199999999999,
+        0.07437500000000001,
+        0.076125
+      ],
+      "workload": "Concurrent editing traces"
+    },
+    {
+      "case": "clownschool",
+      "library": "iw-crdt",
+      "max": 49348.0,
+      "median": 49348.0,
+      "metric": "updates: size",
+      "min": 49348.0,
+      "unit": "bytes",
+      "values": [
+        49348.0,
+        49348.0,
+        49348.0,
+        49348.0,
+        49348.0
+      ],
+      "workload": "Concurrent editing traces"
+    },
+    {
+      "case": "clownschool",
+      "library": "iw-crdt",
+      "max": 1.7412910000000001,
+      "median": 1.712334,
+      "metric": "updates: import into a new replica, to the text",
+      "min": 1.69975,
+      "unit": "ms",
+      "values": [
+        1.703458,
+        1.712334,
+        1.69975,
+        1.723292,
+        1.7412910000000001
+      ],
+      "workload": "Concurrent editing traces"
+    },
+    {
+      "case": "clownschool",
+      "library": "Yrs",
+      "max": 90.929791,
+      "median": 84.834625,
+      "metric": "replay: each agent's edits, the others' updates as the trace says",
+      "min": 83.44083300000001,
+      "unit": "ms",
+      "values": [
+        83.44083300000001,
+        86.888958,
+        84.021084,
+        84.834625,
+        90.929791
+      ],
+      "workload": "Concurrent editing traces"
+    },
+    {
+      "case": "clownschool",
+      "library": "Yrs",
+      "max": 331368.0,
+      "median": 331368.0,
+      "metric": "updates sent, together",
+      "min": 331368.0,
+      "unit": "bytes",
+      "values": [
+        331368.0,
+        331368.0,
+        331368.0,
+        331368.0,
+        331368.0
+      ],
+      "workload": "Concurrent editing traces"
+    },
+    {
+      "case": "clownschool",
+      "library": "Yrs",
+      "max": 14.824625,
+      "median": 13.270292,
+      "metric": "merge: a new replica takes every update, one by one",
+      "min": 12.758208,
+      "unit": "ms",
+      "values": [
+        13.312625,
+        13.270292,
+        12.942250000000001,
+        12.758208,
+        14.824625
+      ],
+      "workload": "Concurrent editing traces"
+    },
+    {
+      "case": "clownschool",
+      "library": "Yrs",
+      "max": 279742.0,
+      "median": 279742.0,
+      "metric": "memory held after the merge",
+      "min": 279742.0,
+      "unit": "bytes",
+      "values": [
+        279742.0,
+        279742.0,
+        279742.0,
+        279742.0,
+        279742.0
+      ],
+      "workload": "Concurrent editing traces"
+    },
+    {
+      "case": "clownschool",
+      "library": "Yrs",
+      "max": 0.099208,
+      "median": 0.092,
+      "metric": "snapshot: encode",
+      "min": 0.087542,
+      "unit": "ms",
+      "values": [
+        0.08808400000000001,
+        0.087542,
+        0.092,
+        0.09754199999999999,
+        0.099208
+      ],
+      "workload": "Concurrent editing traces"
+    },
+    {
+      "case": "clownschool",
+      "library": "Yrs",
+      "max": 28685.0,
+      "median": 28685.0,
+      "metric": "snapshot: size",
+      "min": 28685.0,
+      "unit": "bytes",
+      "values": [
+        28685.0,
+        28685.0,
+        28685.0,
+        28685.0,
+        28685.0
+      ],
+      "workload": "Concurrent editing traces"
+    },
+    {
+      "case": "clownschool",
+      "library": "Yrs",
+      "max": 32910.0,
+      "median": 32910.0,
+      "metric": "snapshot: size in Yrs's v1 encoding",
+      "min": 32910.0,
+      "unit": "bytes",
+      "values": [
+        32910.0,
+        32910.0,
+        32910.0,
+        32910.0,
+        32910.0
+      ],
+      "workload": "Concurrent editing traces"
+    },
+    {
+      "case": "clownschool",
+      "library": "Yrs",
+      "max": 0.353167,
+      "median": 0.30991599999999997,
+      "metric": "snapshot: load, to the text",
+      "min": 0.301166,
+      "unit": "ms",
+      "values": [
+        0.30991599999999997,
+        0.309667,
+        0.301166,
+        0.353167,
+        0.341709
+      ],
+      "workload": "Concurrent editing traces"
+    },
+    {
+      "case": "clownschool",
+      "library": "Yrs",
+      "max": 278717.0,
+      "median": 278717.0,
+      "metric": "memory held after a load",
+      "min": 278717.0,
+      "unit": "bytes",
+      "values": [
+        278717.0,
+        278717.0,
+        278717.0,
+        278717.0,
+        278717.0
+      ],
+      "workload": "Concurrent editing traces"
+    },
+    {
+      "case": "clownschool",
+      "library": "Yrs",
+      "max": 0.042666,
+      "median": 0.040834,
+      "metric": "updates: export all",
+      "min": 0.039584,
+      "unit": "ms",
+      "values": [
+        0.040834,
+        0.039584,
+        0.040375,
+        0.041999999999999996,
+        0.042666
+      ],
+      "workload": "Concurrent editing traces"
+    },
+    {
+      "case": "clownschool",
+      "library": "Yrs",
+      "max": 32910.0,
+      "median": 32910.0,
+      "metric": "updates: size",
+      "min": 32910.0,
+      "unit": "bytes",
+      "values": [
+        32910.0,
+        32910.0,
+        32910.0,
+        32910.0,
+        32910.0
+      ],
+      "workload": "Concurrent editing traces"
+    },
+    {
+      "case": "clownschool",
+      "library": "Yrs",
+      "max": 0.29016600000000004,
+      "median": 0.278208,
+      "metric": "updates: import into a new replica, to the text",
+      "min": 0.27379200000000004,
+      "unit": "ms",
+      "values": [
+        0.278208,
+        0.27379200000000004,
+        0.28170799999999996,
+        0.27558299999999997,
+        0.29016600000000004
+      ],
+      "workload": "Concurrent editing traces"
+    },
+    {
+      "case": "clownschool",
+      "library": "Loro",
+      "max": 1345.887125,
+      "median": 1272.18775,
+      "metric": "replay: each agent's edits, the others' updates as the trace says",
+      "min": 1267.828459,
+      "unit": "ms",
+      "values": [
+        1270.475083,
+        1272.18775,
+        1267.828459,
+        1274.414667,
+        1345.887125
+      ],
+      "workload": "Concurrent editing traces"
+    },
+    {
+      "case": "clownschool",
+      "library": "Loro",
+      "max": 2036618.0,
+      "median": 2036618.0,
+      "metric": "updates sent, together",
+      "min": 2036618.0,
+      "unit": "bytes",
+      "values": [
+        2036618.0,
+        2036618.0,
+        2036618.0,
+        2036618.0,
+        2036618.0
+      ],
+      "workload": "Concurrent editing traces"
+    },
+    {
+      "case": "clownschool",
+      "library": "Loro",
+      "max": 555.437,
+      "median": 546.4925830000001,
+      "metric": "merge: a new replica takes every update, one by one",
+      "min": 545.116042,
+      "unit": "ms",
+      "values": [
+        548.003083,
+        546.160709,
+        546.4925830000001,
+        545.116042,
+        555.437
+      ],
+      "workload": "Concurrent editing traces"
+    },
+    {
+      "case": "clownschool",
+      "library": "Loro",
+      "max": 8135940.0,
+      "median": 8135940.0,
+      "metric": "memory held after the merge",
+      "min": 8135940.0,
+      "unit": "bytes",
+      "values": [
+        8135940.0,
+        8135940.0,
+        8135940.0,
+        8135940.0,
+        8135940.0
+      ],
+      "workload": "Concurrent editing traces"
+    },
+    {
+      "case": "clownschool",
+      "library": "Loro",
+      "max": 2.360125,
+      "median": 2.2853339999999998,
+      "metric": "snapshot: encode",
+      "min": 2.2520000000000002,
+      "unit": "ms",
+      "values": [
+        2.277291,
+        2.2853339999999998,
+        2.2520000000000002,
+        2.360125,
+        2.302708
+      ],
+      "workload": "Concurrent editing traces"
+    },
+    {
+      "case": "clownschool",
+      "library": "Loro",
+      "max": 71952.0,
+      "median": 71952.0,
+      "metric": "snapshot: size",
+      "min": 71952.0,
+      "unit": "bytes",
+      "values": [
+        71952.0,
+        71952.0,
+        71952.0,
+        71952.0,
+        71952.0
+      ],
+      "workload": "Concurrent editing traces"
+    },
+    {
+      "case": "clownschool",
+      "library": "Loro",
+      "max": 0.10179200000000001,
+      "median": 0.09912499999999999,
+      "metric": "snapshot: load, to the text",
+      "min": 0.094833,
+      "unit": "ms",
+      "values": [
+        0.094833,
+        0.10179200000000001,
+        0.09912499999999999,
+        0.098416,
+        0.09929099999999999
+      ],
+      "workload": "Concurrent editing traces"
+    },
+    {
+      "case": "clownschool",
+      "library": "Loro",
+      "max": 153926.0,
+      "median": 153926.0,
+      "metric": "memory held after a load",
+      "min": 153926.0,
+      "unit": "bytes",
+      "values": [
+        153926.0,
+        153926.0,
+        153926.0,
+        153926.0,
+        153926.0
+      ],
+      "workload": "Concurrent editing traces"
+    },
+    {
+      "case": "clownschool",
+      "library": "Loro",
+      "max": 0.056332999999999994,
+      "median": 0.055541,
+      "metric": "updates: export all",
+      "min": 0.049916,
+      "unit": "ms",
+      "values": [
+        0.056083,
+        0.053875,
+        0.055541,
+        0.056332999999999994,
+        0.049916
+      ],
+      "workload": "Concurrent editing traces"
+    },
+    {
+      "case": "clownschool",
+      "library": "Loro",
+      "max": 71961.0,
+      "median": 71961.0,
+      "metric": "updates: size",
+      "min": 71961.0,
+      "unit": "bytes",
+      "values": [
+        71961.0,
+        71961.0,
+        71961.0,
+        71961.0,
+        71961.0
+      ],
+      "workload": "Concurrent editing traces"
+    },
+    {
+      "case": "clownschool",
+      "library": "Loro",
+      "max": 15.818208,
+      "median": 15.573375,
+      "metric": "updates: import into a new replica, to the text",
+      "min": 15.258291999999999,
+      "unit": "ms",
+      "values": [
+        15.46625,
+        15.258291999999999,
+        15.573375,
+        15.689791000000001,
+        15.818208
+      ],
+      "workload": "Concurrent editing traces"
+    },
+    {
+      "case": "at the end of automerge-paper's document, with its whole history",
+      "library": "iw-crdt",
+      "max": 1.625,
+      "median": 1.583,
+      "metric": "a keystroke at the end and its update, p50",
+      "min": 1.542,
+      "unit": "us",
+      "values": [
+        1.583,
+        1.583,
+        1.625,
+        1.542,
+        1.583
+      ],
+      "workload": "Keystrokes from another replica"
+    },
+    {
+      "case": "at the end of automerge-paper's document, with its whole history",
+      "library": "iw-crdt",
+      "max": 2.875,
+      "median": 2.75,
+      "metric": "a keystroke at the end and its update, p99",
+      "min": 2.5,
+      "unit": "us",
+      "values": [
+        2.875,
+        2.75,
+        2.875,
+        2.5,
+        2.708
+      ],
+      "workload": "Keystrokes from another replica"
+    },
+    {
+      "case": "at the end of automerge-paper's document, with its whole history",
+      "library": "iw-crdt",
+      "max": 2.0420000000000003,
+      "median": 2.0,
+      "metric": "another's keystroke taken, p50",
+      "min": 2.0,
+      "unit": "us",
+      "values": [
+        2.0,
+        2.0,
+        2.041,
+        2.0,
+        2.0420000000000003
+      ],
+      "workload": "Keystrokes from another replica"
+    },
+    {
+      "case": "at the end of automerge-paper's document, with its whole history",
+      "library": "iw-crdt",
+      "max": 3.292,
+      "median": 3.209,
+      "metric": "another's keystroke taken, p99",
+      "min": 2.9579999999999997,
+      "unit": "us",
+      "values": [
+        3.25,
+        3.209,
+        3.292,
+        2.9579999999999997,
+        3.208
+      ],
+      "workload": "Keystrokes from another replica"
+    },
+    {
+      "case": "at the end of automerge-paper's document, with its whole history",
+      "library": "Yrs",
+      "max": 35.375,
+      "median": 35.166999999999994,
+      "metric": "a keystroke at the end and its update, p50",
+      "min": 34.916000000000004,
+      "unit": "us",
+      "values": [
+        35.291,
+        34.958,
+        34.916000000000004,
+        35.166999999999994,
+        35.375
+      ],
+      "workload": "Keystrokes from another replica"
+    },
+    {
+      "case": "at the end of automerge-paper's document, with its whole history",
+      "library": "Yrs",
+      "max": 49.208,
+      "median": 44.5,
+      "metric": "a keystroke at the end and its update, p99",
+      "min": 38.417,
+      "unit": "us",
+      "values": [
+        45.167,
+        38.417,
+        43.583,
+        44.5,
+        49.208
+      ],
+      "workload": "Keystrokes from another replica"
+    },
+    {
+      "case": "at the end of automerge-paper's document, with its whole history",
+      "library": "Yrs",
+      "max": 0.5419999999999999,
+      "median": 0.541,
+      "metric": "another's keystroke taken, p50",
+      "min": 0.5,
+      "unit": "us",
+      "values": [
+        0.541,
+        0.5,
+        0.5419999999999999,
+        0.541,
+        0.5419999999999999
+      ],
+      "workload": "Keystrokes from another replica"
+    },
+    {
+      "case": "at the end of automerge-paper's document, with its whole history",
+      "library": "Yrs",
+      "max": 0.834,
+      "median": 0.7080000000000001,
+      "metric": "another's keystroke taken, p99",
+      "min": 0.625,
+      "unit": "us",
+      "values": [
+        0.7080000000000001,
+        0.625,
+        0.667,
+        0.709,
+        0.834
+      ],
+      "workload": "Keystrokes from another replica"
+    },
+    {
+      "case": "at the end of automerge-paper's document, with its whole history",
+      "library": "Loro",
+      "max": 0.875,
+      "median": 0.834,
+      "metric": "a keystroke at the end and its update, p50",
+      "min": 0.833,
+      "unit": "us",
+      "values": [
+        0.834,
+        0.833,
+        0.834,
+        0.875,
+        0.834
+      ],
+      "workload": "Keystrokes from another replica"
+    },
+    {
+      "case": "at the end of automerge-paper's document, with its whole history",
+      "library": "Loro",
+      "max": 1.042,
+      "median": 1.042,
+      "metric": "a keystroke at the end and its update, p99",
+      "min": 1.0,
+      "unit": "us",
+      "values": [
+        1.042,
+        1.0,
+        1.042,
+        1.0,
+        1.042
+      ],
+      "workload": "Keystrokes from another replica"
+    },
+    {
+      "case": "at the end of automerge-paper's document, with its whole history",
+      "library": "Loro",
+      "max": 3.9589999999999996,
+      "median": 3.917,
+      "metric": "another's keystroke taken, p50",
+      "min": 3.9160000000000004,
+      "unit": "us",
+      "values": [
+        3.9160000000000004,
+        3.917,
+        3.9589999999999996,
+        3.9589999999999996,
+        3.917
+      ],
+      "workload": "Keystrokes from another replica"
+    },
+    {
+      "case": "at the end of automerge-paper's document, with its whole history",
+      "library": "Loro",
+      "max": 7.916,
+      "median": 7.832999999999999,
+      "metric": "another's keystroke taken, p99",
+      "min": 7.75,
+      "unit": "us",
+      "values": [
+        7.916,
+        7.75,
+        7.832999999999999,
+        7.832999999999999,
+        7.875
+      ],
+      "workload": "Keystrokes from another replica"
+    },
+    {
+      "case": "10000 paragraphs",
+      "library": "iw-crdt",
+      "max": 128.591,
+      "median": 126.33629099999999,
+      "metric": "type it, a word a transaction",
+      "min": 126.16866700000001,
+      "unit": "ms",
+      "values": [
+        126.20558400000002,
+        128.591,
+        126.16866700000001,
+        126.33629099999999,
+        127.823667
+      ],
+      "workload": "A book"
+    },
+    {
+      "case": "10000 paragraphs",
+      "library": "iw-crdt",
+      "max": 5945149.0,
+      "median": 5945149.0,
+      "metric": "memory held by the replica that typed it",
+      "min": 5945149.0,
+      "unit": "bytes",
+      "values": [
+        5945149.0,
+        5945149.0,
+        5945149.0,
+        5945149.0,
+        5945149.0
+      ],
+      "workload": "A book"
+    },
+    {
+      "case": "10000 paragraphs",
+      "library": "iw-crdt",
+      "max": 7.616667,
+      "median": 7.594375,
+      "metric": "snapshot: encode",
+      "min": 7.536209,
+      "unit": "ms",
+      "values": [
+        7.609917,
+        7.569542,
+        7.616667,
+        7.536209,
+        7.594375
+      ],
+      "workload": "A book"
+    },
+    {
+      "case": "10000 paragraphs",
+      "library": "iw-crdt",
+      "max": 4292119.0,
+      "median": 4292119.0,
+      "metric": "snapshot: size",
+      "min": 4292119.0,
+      "unit": "bytes",
+      "values": [
+        4292119.0,
+        4292119.0,
+        4292119.0,
+        4292119.0,
+        4292119.0
+      ],
+      "workload": "A book"
+    },
+    {
+      "case": "10000 paragraphs",
+      "library": "iw-crdt",
+      "max": 10.020792,
+      "median": 9.923917000000001,
+      "metric": "snapshot: load, to the text",
+      "min": 9.820292,
+      "unit": "ms",
+      "values": [
+        9.820292,
+        9.923917000000001,
+        9.932042000000001,
+        9.829334000000001,
+        10.020792
+      ],
+      "workload": "A book"
+    },
+    {
+      "case": "10000 paragraphs",
+      "library": "iw-crdt",
+      "max": 4535976.0,
+      "median": 4535976.0,
+      "metric": "memory held after a load",
+      "min": 4535976.0,
+      "unit": "bytes",
+      "values": [
+        4535976.0,
+        4535976.0,
+        4535976.0,
+        4535976.0,
+        4535976.0
+      ],
+      "workload": "A book"
+    },
+    {
+      "case": "10000 paragraphs",
+      "library": "iw-crdt",
+      "max": 1.583,
+      "median": 1.542,
+      "metric": "a keystroke at the end and its update, p50",
+      "min": 1.5,
+      "unit": "us",
+      "values": [
+        1.5,
+        1.542,
+        1.542,
+        1.541,
+        1.583
+      ],
+      "workload": "A book"
+    },
+    {
+      "case": "10000 paragraphs",
+      "library": "iw-crdt",
+      "max": 2.8329999999999997,
+      "median": 2.791,
+      "metric": "a keystroke at the end and its update, p99",
+      "min": 2.75,
+      "unit": "us",
+      "values": [
+        2.75,
+        2.791,
+        2.75,
+        2.8329999999999997,
+        2.791
+      ],
+      "workload": "A book"
+    },
+    {
+      "case": "10000 paragraphs",
+      "library": "iw-crdt",
+      "max": 1.792,
+      "median": 1.709,
+      "metric": "another's keystroke taken, p50",
+      "min": 1.666,
+      "unit": "us",
+      "values": [
+        1.666,
+        1.709,
+        1.709,
+        1.75,
+        1.792
+      ],
+      "workload": "A book"
+    },
+    {
+      "case": "10000 paragraphs",
+      "library": "iw-crdt",
+      "max": 3.125,
+      "median": 2.9579999999999997,
+      "metric": "another's keystroke taken, p99",
+      "min": 2.9170000000000003,
+      "unit": "us",
+      "values": [
+        2.9170000000000003,
+        2.9579999999999997,
+        2.9579999999999997,
+        3.125,
+        3.0
+      ],
+      "workload": "A book"
+    },
+    {
+      "case": "10000 paragraphs",
+      "library": "Yrs",
+      "max": 225.51766700000002,
+      "median": 221.698917,
+      "metric": "type it, a word a transaction",
+      "min": 219.416709,
+      "unit": "ms",
+      "values": [
+        219.462292,
+        219.416709,
+        221.698917,
+        225.51766700000002,
+        223.598042
+      ],
+      "workload": "A book"
+    },
+    {
+      "case": "10000 paragraphs",
+      "library": "Yrs",
+      "max": 8390872.0,
+      "median": 8390872.0,
+      "metric": "memory held by the replica that typed it",
+      "min": 8390872.0,
+      "unit": "bytes",
+      "values": [
+        8390872.0,
+        8390872.0,
+        8390872.0,
+        8390872.0,
+        8390872.0
+      ],
+      "workload": "A book"
+    },
+    {
+      "case": "10000 paragraphs",
+      "library": "Yrs",
+      "max": 4.368417,
+      "median": 4.308125,
+      "metric": "snapshot: encode",
+      "min": 4.115749999999999,
+      "unit": "ms",
+      "values": [
+        4.297042,
+        4.308125,
+        4.31925,
+        4.115749999999999,
+        4.368417
+      ],
+      "workload": "A book"
+    },
+    {
+      "case": "10000 paragraphs",
+      "library": "Yrs",
+      "max": 4286987.0,
+      "median": 4286987.0,
+      "metric": "snapshot: size",
+      "min": 4286987.0,
+      "unit": "bytes",
+      "values": [
+        4286987.0,
+        4286987.0,
+        4286987.0,
+        4286987.0,
+        4286987.0
+      ],
+      "workload": "A book"
+    },
+    {
+      "case": "10000 paragraphs",
+      "library": "Yrs",
+      "max": 5.5752500000000005,
+      "median": 5.4597500000000005,
+      "metric": "snapshot: load, to the text",
+      "min": 5.3345839999999995,
+      "unit": "ms",
+      "values": [
+        5.3345839999999995,
+        5.5752500000000005,
+        5.5639579999999995,
+        5.425333,
+        5.4597500000000005
+      ],
+      "workload": "A book"
+    },
+    {
+      "case": "10000 paragraphs",
+      "library": "Yrs",
+      "max": 4289219.0,
+      "median": 4289219.0,
+      "metric": "memory held after a load",
+      "min": 4289219.0,
+      "unit": "bytes",
+      "values": [
+        4289219.0,
+        4289219.0,
+        4289219.0,
+        4289219.0,
+        4289219.0
+      ],
+      "workload": "A book"
+    },
+    {
+      "case": "10000 paragraphs",
+      "library": "Yrs",
+      "max": 0.458,
+      "median": 0.458,
+      "metric": "a keystroke at the end and its update, p50",
+      "min": 0.417,
+      "unit": "us",
+      "values": [
+        0.458,
+        0.458,
+        0.458,
+        0.458,
+        0.417
+      ],
+      "workload": "A book"
+    },
+    {
+      "case": "10000 paragraphs",
+      "library": "Yrs",
+      "max": 0.5419999999999999,
+      "median": 0.5419999999999999,
+      "metric": "a keystroke at the end and its update, p99",
+      "min": 0.5,
+      "unit": "us",
+      "values": [
+        0.5419999999999999,
+        0.5,
+        0.541,
+        0.5419999999999999,
+        0.5419999999999999
+      ],
+      "workload": "A book"
+    },
+    {
+      "case": "10000 paragraphs",
+      "library": "Yrs",
+      "max": 0.583,
+      "median": 0.5419999999999999,
+      "metric": "another's keystroke taken, p50",
+      "min": 0.5,
+      "unit": "us",
+      "values": [
+        0.541,
+        0.5419999999999999,
+        0.5419999999999999,
+        0.583,
+        0.5
+      ],
+      "workload": "A book"
+    },
+    {
+      "case": "10000 paragraphs",
+      "library": "Yrs",
+      "max": 0.667,
+      "median": 0.625,
+      "metric": "another's keystroke taken, p99",
+      "min": 0.625,
+      "unit": "us",
+      "values": [
+        0.625,
+        0.625,
+        0.625,
+        0.667,
+        0.667
+      ],
+      "workload": "A book"
+    },
+    {
+      "case": "10000 paragraphs",
+      "library": "Loro",
+      "max": 282.781542,
+      "median": 279.575666,
+      "metric": "type it, a word a transaction",
+      "min": 279.095458,
+      "unit": "ms",
+      "values": [
+        282.781542,
+        279.095458,
+        279.40016699999995,
+        280.341291,
+        279.575666
+      ],
+      "workload": "A book"
+    },
+    {
+      "case": "10000 paragraphs",
+      "library": "Loro",
+      "max": 17186377.0,
+      "median": 17186377.0,
+      "metric": "memory held by the replica that typed it",
+      "min": 17186377.0,
+      "unit": "bytes",
+      "values": [
+        17186377.0,
+        17186377.0,
+        17186377.0,
+        17186377.0,
+        17186377.0
+      ],
+      "workload": "A book"
+    },
+    {
+      "case": "10000 paragraphs",
+      "library": "Loro",
+      "max": 7.540458,
+      "median": 7.358833000000001,
+      "metric": "snapshot: encode",
+      "min": 7.231125,
+      "unit": "ms",
+      "values": [
+        7.36325,
+        7.540458,
+        7.358833000000001,
+        7.231125,
+        7.354541
+      ],
+      "workload": "A book"
+    },
+    {
+      "case": "10000 paragraphs",
+      "library": "Loro",
+      "max": 8574374.0,
+      "median": 8574374.0,
+      "metric": "snapshot: size",
+      "min": 8574374.0,
+      "unit": "bytes",
+      "values": [
+        8574374.0,
+        8574374.0,
+        8574374.0,
+        8574374.0,
+        8574374.0
+      ],
+      "workload": "A book"
+    },
+    {
+      "case": "10000 paragraphs",
+      "library": "Loro",
+      "max": 5.867916,
+      "median": 5.848833,
+      "metric": "snapshot: load, to the text",
+      "min": 5.760083,
+      "unit": "ms",
+      "values": [
+        5.848833,
+        5.867916,
+        5.863290999999999,
+        5.765166000000001,
+        5.760083
+      ],
+      "workload": "A book"
+    },
+    {
+      "case": "10000 paragraphs",
+      "library": "Loro",
+      "max": 17161182.0,
+      "median": 17161182.0,
+      "metric": "memory held after a load",
+      "min": 17161182.0,
+      "unit": "bytes",
+      "values": [
+        17161182.0,
+        17161182.0,
+        17161182.0,
+        17161182.0,
+        17161182.0
+      ],
+      "workload": "A book"
+    },
+    {
+      "case": "10000 paragraphs",
+      "library": "Loro",
+      "max": 0.875,
+      "median": 0.875,
+      "metric": "a keystroke at the end and its update, p50",
+      "min": 0.834,
+      "unit": "us",
+      "values": [
+        0.834,
+        0.875,
+        0.875,
+        0.875,
+        0.875
+      ],
+      "workload": "A book"
+    },
+    {
+      "case": "10000 paragraphs",
+      "library": "Loro",
+      "max": 1.0,
+      "median": 1.0,
+      "metric": "a keystroke at the end and its update, p99",
+      "min": 1.0,
+      "unit": "us",
+      "values": [
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0
+      ],
+      "workload": "A book"
+    },
+    {
+      "case": "10000 paragraphs",
+      "library": "Loro",
+      "max": 4.0,
+      "median": 3.917,
+      "metric": "another's keystroke taken, p50",
+      "min": 3.917,
+      "unit": "us",
+      "values": [
+        3.917,
+        3.917,
+        4.0,
+        3.917,
+        4.0
+      ],
+      "workload": "A book"
+    },
+    {
+      "case": "10000 paragraphs",
+      "library": "Loro",
+      "max": 7.875,
+      "median": 7.832999999999999,
+      "metric": "another's keystroke taken, p99",
+      "min": 7.75,
+      "unit": "us",
+      "values": [
+        7.75,
+        7.791999999999999,
+        7.875,
+        7.832999999999999,
+        7.875
+      ],
+      "workload": "A book"
+    },
+    {
+      "case": "",
+      "library": "iw-crdt",
+      "max": 39.120584,
+      "median": 38.716791,
+      "metric": "type 130081 keystrokes and set 8744 marks, a transaction each",
+      "min": 38.234958999999996,
+      "unit": "ms",
+      "values": [
+        38.716791,
+        39.120584,
+        38.8585,
+        38.236917000000005,
+        38.234958999999996
+      ],
+      "workload": "Rich text"
+    },
+    {
+      "case": "",
+      "library": "iw-crdt",
+      "max": 3.3148750000000002,
+      "median": 3.292208,
+      "metric": "read the formatted text",
+      "min": 3.171333,
+      "unit": "ms",
+      "values": [
+        3.171333,
+        3.3148750000000002,
+        3.292208,
+        3.3126670000000003,
+        3.227166
+      ],
+      "workload": "Rich text"
+    },
+    {
+      "case": "",
+      "library": "iw-crdt",
+      "max": 12301.0,
+      "median": 12301.0,
+      "metric": "runs of one formatting",
+      "min": 12301.0,
+      "unit": "count",
+      "values": [
+        12301.0,
+        12301.0,
+        12301.0,
+        12301.0,
+        12301.0
+      ],
+      "workload": "Rich text"
+    },
+    {
+      "case": "",
+      "library": "iw-crdt",
+      "max": 517652.0,
+      "median": 517652.0,
+      "metric": "snapshot: size",
+      "min": 517652.0,
+      "unit": "bytes",
+      "values": [
+        517652.0,
+        517652.0,
+        517652.0,
+        517652.0,
+        517652.0
+      ],
+      "workload": "Rich text"
+    },
+    {
+      "case": "",
+      "library": "iw-crdt",
+      "max": 26.4985,
+      "median": 26.211208,
+      "metric": "snapshot: load, to the formatted text",
+      "min": 26.085082999999997,
+      "unit": "ms",
+      "values": [
+        26.090249999999997,
+        26.085082999999997,
+        26.211208,
+        26.4985,
+        26.211834
+      ],
+      "workload": "Rich text"
+    },
+    {
+      "case": "",
+      "library": "iw-crdt",
+      "max": 517648.0,
+      "median": 517648.0,
+      "metric": "updates: size",
+      "min": 517648.0,
+      "unit": "bytes",
+      "values": [
+        517648.0,
+        517648.0,
+        517648.0,
+        517648.0,
+        517648.0
+      ],
+      "workload": "Rich text"
+    },
+    {
+      "case": "",
+      "library": "iw-crdt",
+      "max": 25.653791,
+      "median": 25.262957999999998,
+      "metric": "updates: import into a new replica, to the formatted text",
+      "min": 24.739250000000002,
+      "unit": "ms",
+      "values": [
+        24.739250000000002,
+        25.233542,
+        25.302084,
+        25.262957999999998,
+        25.653791
+      ],
+      "workload": "Rich text"
+    },
+    {
+      "case": "",
+      "library": "Yrs",
+      "max": 14914.9085,
+      "median": 14839.695791,
+      "metric": "type 130081 keystrokes and set 8744 marks, a transaction each",
+      "min": 14774.897083999998,
+      "unit": "ms",
+      "values": [
+        14804.333666,
+        14871.446833,
+        14774.897083999998,
+        14914.9085,
+        14839.695791
+      ],
+      "workload": "Rich text"
+    },
+    {
+      "case": "",
+      "library": "Yrs",
+      "max": 3.496917,
+      "median": 3.427084,
+      "metric": "read the formatted text",
+      "min": 3.28475,
+      "unit": "ms",
+      "values": [
+        3.496917,
+        3.427084,
+        3.486125,
+        3.28475,
+        3.355042
+      ],
+      "workload": "Rich text"
+    },
+    {
+      "case": "",
+      "library": "Yrs",
+      "max": 12301.0,
+      "median": 12301.0,
+      "metric": "runs of one formatting",
+      "min": 12301.0,
+      "unit": "count",
+      "values": [
+        12301.0,
+        12301.0,
+        12301.0,
+        12301.0,
+        12301.0
+      ],
+      "workload": "Rich text"
+    },
+    {
+      "case": "",
+      "library": "Yrs",
+      "max": 394451.0,
+      "median": 394451.0,
+      "metric": "snapshot: size",
+      "min": 394451.0,
+      "unit": "bytes",
+      "values": [
+        394451.0,
+        394451.0,
+        394451.0,
+        394451.0,
+        394451.0
+      ],
+      "workload": "Rich text"
+    },
+    {
+      "case": "",
+      "library": "Yrs",
+      "max": 17.595125,
+      "median": 17.488042,
+      "metric": "snapshot: load, to the formatted text",
+      "min": 17.293333,
+      "unit": "ms",
+      "values": [
+        17.553417000000003,
+        17.293333,
+        17.488042,
+        17.595125,
+        17.3615
+      ],
+      "workload": "Rich text"
+    },
+    {
+      "case": "",
+      "library": "Yrs",
+      "max": 626682.0,
+      "median": 626682.0,
+      "metric": "updates: size",
+      "min": 626682.0,
+      "unit": "bytes",
+      "values": [
+        626682.0,
+        626682.0,
+        626682.0,
+        626682.0,
+        626682.0
+      ],
+      "workload": "Rich text"
+    },
+    {
+      "case": "",
+      "library": "Yrs",
+      "max": 17.845291,
+      "median": 17.607999999999997,
+      "metric": "updates: import into a new replica, to the formatted text",
+      "min": 17.297375,
+      "unit": "ms",
+      "values": [
+        17.297375,
+        17.607999999999997,
+        17.845291,
+        17.696375,
+        17.536834000000002
+      ],
+      "workload": "Rich text"
+    },
+    {
+      "case": "",
+      "library": "Loro",
+      "max": 132.43775,
+      "median": 128.018458,
+      "metric": "type 130081 keystrokes and set 8744 marks, a transaction each",
+      "min": 127.448959,
+      "unit": "ms",
+      "values": [
+        132.43775,
+        127.448959,
+        128.018458,
+        129.084417,
+        128.009916
+      ],
+      "workload": "Rich text"
+    },
+    {
+      "case": "",
+      "library": "Loro",
+      "max": 12.285625,
+      "median": 12.218791999999999,
+      "metric": "read the formatted text",
+      "min": 11.720375,
+      "unit": "ms",
+      "values": [
+        11.763,
+        12.285625,
+        12.218791999999999,
+        12.228875,
+        11.720375
+      ],
+      "workload": "Rich text"
+    },
+    {
+      "case": "",
+      "library": "Loro",
+      "max": 12301.0,
+      "median": 12301.0,
+      "metric": "runs of one formatting",
+      "min": 12301.0,
+      "unit": "count",
+      "values": [
+        12301.0,
+        12301.0,
+        12301.0,
+        12301.0,
+        12301.0
+      ],
+      "workload": "Rich text"
+    },
+    {
+      "case": "",
+      "library": "Loro",
+      "max": 488570.0,
+      "median": 488570.0,
+      "metric": "snapshot: size",
+      "min": 488570.0,
+      "unit": "bytes",
+      "values": [
+        488570.0,
+        488570.0,
+        488570.0,
+        488570.0,
+        488570.0
+      ],
+      "workload": "Rich text"
+    },
+    {
+      "case": "",
+      "library": "Loro",
+      "max": 10.749708,
+      "median": 10.569375,
+      "metric": "snapshot: load, to the formatted text",
+      "min": 10.537708,
+      "unit": "ms",
+      "values": [
+        10.719790999999999,
+        10.537708,
+        10.550875,
+        10.749708,
+        10.569375
+      ],
+      "workload": "Rich text"
+    },
+    {
+      "case": "",
+      "library": "Loro",
+      "max": 310884.0,
+      "median": 310884.0,
+      "metric": "updates: size",
+      "min": 310884.0,
+      "unit": "bytes",
+      "values": [
+        310884.0,
+        310884.0,
+        310884.0,
+        310884.0,
+        310884.0
+      ],
+      "workload": "Rich text"
+    },
+    {
+      "case": "",
+      "library": "Loro",
+      "max": 25.654625,
+      "median": 25.333583,
+      "metric": "updates: import into a new replica, to the formatted text",
+      "min": 24.958834,
+      "unit": "ms",
+      "values": [
+        25.654625,
+        25.333583,
+        25.618584,
+        24.958834,
+        25.313
+      ],
+      "workload": "Rich text"
+    },
+    {
+      "case": "",
+      "library": "iw-crdt",
+      "max": 4.659584,
+      "median": 4.454416999999999,
+      "metric": "5000 edits on replica A, a transaction each",
+      "min": 4.40025,
+      "unit": "ms",
+      "values": [
+        4.40025,
+        4.659584,
+        4.454416999999999,
+        4.454167,
+        4.552208
+      ],
+      "workload": "Two replicas apart"
+    },
+    {
+      "case": "",
+      "library": "iw-crdt",
+      "max": 0.223458,
+      "median": 0.214625,
+      "metric": "A's edits exported",
+      "min": 0.203,
+      "unit": "ms",
+      "values": [
+        0.203583,
+        0.214625,
+        0.203,
+        0.223458,
+        0.21608400000000003
+      ],
+      "workload": "Two replicas apart"
+    },
+    {
+      "case": "",
+      "library": "iw-crdt",
+      "max": 123955.0,
+      "median": 123955.0,
+      "metric": "A's edits: update size",
+      "min": 123955.0,
+      "unit": "bytes",
+      "values": [
+        123955.0,
+        123955.0,
+        123955.0,
+        123955.0,
+        123955.0
+      ],
+      "workload": "Two replicas apart"
+    },
+    {
+      "case": "",
+      "library": "iw-crdt",
+      "max": 7.992292,
+      "median": 7.8009580000000005,
+      "metric": "merge: A takes B's edits, to the text",
+      "min": 7.717084,
+      "unit": "ms",
+      "values": [
+        7.717084,
+        7.992292,
+        7.8009580000000005,
+        7.772125,
+        7.936916
+      ],
+      "workload": "Two replicas apart"
+    },
+    {
+      "case": "",
+      "library": "iw-crdt",
+      "max": 7.851792,
+      "median": 7.58775,
+      "metric": "merge: B takes A's edits, to the text",
+      "min": 7.429749999999999,
+      "unit": "ms",
+      "values": [
+        7.58775,
+        7.851792,
+        7.492457999999999,
+        7.429749999999999,
+        7.630167
+      ],
+      "workload": "Two replicas apart"
+    },
+    {
+      "case": "",
+      "library": "Yrs",
+      "max": 81.44737500000001,
+      "median": 80.35166600000001,
+      "metric": "5000 edits on replica A, a transaction each",
+      "min": 79.177459,
+      "unit": "ms",
+      "values": [
+        79.177459,
+        80.06316600000001,
+        80.592792,
+        81.44737500000001,
+        80.35166600000001
+      ],
+      "workload": "Two replicas apart"
+    },
+    {
+      "case": "",
+      "library": "Yrs",
+      "max": 0.14541700000000002,
+      "median": 0.110458,
+      "metric": "A's edits exported",
+      "min": 0.097125,
+      "unit": "ms",
+      "values": [
+        0.122333,
+        0.14541700000000002,
+        0.097125,
+        0.09787499999999999,
+        0.110458
+      ],
+      "workload": "Two replicas apart"
+    },
+    {
+      "case": "",
+      "library": "Yrs",
+      "max": 62313.0,
+      "median": 62313.0,
+      "metric": "A's edits: update size",
+      "min": 62313.0,
+      "unit": "bytes",
+      "values": [
+        62313.0,
+        62313.0,
+        62313.0,
+        62313.0,
+        62313.0
+      ],
+      "workload": "Two replicas apart"
+    },
+    {
+      "case": "",
+      "library": "Yrs",
+      "max": 15.462625000000001,
+      "median": 15.110458,
+      "metric": "merge: A takes B's edits, to the text",
+      "min": 14.792375,
+      "unit": "ms",
+      "values": [
+        14.792375,
+        15.462625000000001,
+        14.916208000000001,
+        15.183,
+        15.110458
+      ],
+      "workload": "Two replicas apart"
+    },
+    {
+      "case": "",
+      "library": "Yrs",
+      "max": 13.443042,
+      "median": 13.260124999999999,
+      "metric": "merge: B takes A's edits, to the text",
+      "min": 13.065458,
+      "unit": "ms",
+      "values": [
+        13.198625,
+        13.443042,
+        13.065458,
+        13.260124999999999,
+        13.425417
+      ],
+      "workload": "Two replicas apart"
+    },
+    {
+      "case": "",
+      "library": "Loro",
+      "max": 5.222625,
+      "median": 4.9363339999999996,
+      "metric": "5000 edits on replica A, a transaction each",
+      "min": 4.827332999999999,
+      "unit": "ms",
+      "values": [
+        4.9363339999999996,
+        5.222625,
+        4.827332999999999,
+        4.93225,
+        4.978916
+      ],
+      "workload": "Two replicas apart"
+    },
+    {
+      "case": "",
+      "library": "Loro",
+      "max": 0.487625,
+      "median": 0.45387500000000003,
+      "metric": "A's edits exported",
+      "min": 0.448875,
+      "unit": "ms",
+      "values": [
+        0.448875,
+        0.487625,
+        0.451792,
+        0.455583,
+        0.45387500000000003
+      ],
+      "workload": "Two replicas apart"
+    },
+    {
+      "case": "",
+      "library": "Loro",
+      "max": 56868.0,
+      "median": 56868.0,
+      "metric": "A's edits: update size",
+      "min": 56868.0,
+      "unit": "bytes",
+      "values": [
+        56868.0,
+        56868.0,
+        56868.0,
+        56868.0,
+        56868.0
+      ],
+      "workload": "Two replicas apart"
+    },
+    {
+      "case": "",
+      "library": "Loro",
+      "max": 11.318667,
+      "median": 10.898625000000001,
+      "metric": "merge: A takes B's edits, to the text",
+      "min": 10.7735,
+      "unit": "ms",
+      "values": [
+        10.863665999999998,
+        11.318667,
+        10.7735,
+        10.942584,
+        10.898625000000001
+      ],
+      "workload": "Two replicas apart"
+    },
+    {
+      "case": "",
+      "library": "Loro",
+      "max": 12.608457999999999,
+      "median": 12.459291,
+      "metric": "merge: B takes A's edits, to the text",
+      "min": 12.304292,
+      "unit": "ms",
+      "values": [
+        12.323083,
+        12.608457999999999,
+        12.304292,
+        12.459291,
+        12.478042
+      ],
+      "workload": "Two replicas apart"
+    },
+    {
+      "case": "",
+      "library": "iw-crdt",
+      "max": 1.71,
+      "median": 1.515417,
+      "metric": "undo 2000 steps, one after another",
+      "min": 1.478375,
+      "unit": "ms",
+      "values": [
+        1.71,
+        1.478375,
+        1.508334,
+        1.515417,
+        1.531333
+      ],
+      "workload": "Undo and redo"
+    },
+    {
+      "case": "",
+      "library": "iw-crdt",
+      "max": 0.7080000000000001,
+      "median": 0.7080000000000001,
+      "metric": "an undo, p50",
+      "min": 0.667,
+      "unit": "us",
+      "values": [
+        0.7080000000000001,
+        0.667,
+        0.7080000000000001,
+        0.7080000000000001,
+        0.7080000000000001
+      ],
+      "workload": "Undo and redo"
+    },
+    {
+      "case": "",
+      "library": "iw-crdt",
+      "max": 1.75,
+      "median": 1.708,
+      "metric": "an undo, p99",
+      "min": 1.666,
+      "unit": "us",
+      "values": [
+        1.75,
+        1.667,
+        1.75,
+        1.666,
+        1.708
+      ],
+      "workload": "Undo and redo"
+    },
+    {
+      "case": "",
+      "library": "iw-crdt",
+      "max": 1.737459,
+      "median": 1.7283330000000001,
+      "metric": "redo 2000 steps, one after another",
+      "min": 1.709042,
+      "unit": "ms",
+      "values": [
+        1.737459,
+        1.709042,
+        1.7255420000000001,
+        1.7283330000000001,
+        1.7305000000000001
+      ],
+      "workload": "Undo and redo"
+    },
+    {
+      "case": "",
+      "library": "iw-crdt",
+      "max": 0.833,
+      "median": 0.833,
+      "metric": "a redo, p50",
+      "min": 0.833,
+      "unit": "us",
+      "values": [
+        0.833,
+        0.833,
+        0.833,
+        0.833,
+        0.833
+      ],
+      "workload": "Undo and redo"
+    },
+    {
+      "case": "",
+      "library": "iw-crdt",
+      "max": 1.042,
+      "median": 1.0,
+      "metric": "a redo, p99",
+      "min": 1.0,
+      "unit": "us",
+      "values": [
+        1.042,
+        1.0,
+        1.042,
+        1.0,
+        1.0
+      ],
+      "workload": "Undo and redo"
+    },
+    {
+      "case": "",
+      "library": "Yrs",
+      "max": 1.4330420000000001,
+      "median": 1.403083,
+      "metric": "undo 2000 steps, one after another",
+      "min": 1.3612920000000002,
+      "unit": "ms",
+      "values": [
+        1.4330420000000001,
+        1.3612920000000002,
+        1.398708,
+        1.403083,
+        1.4058339999999998
+      ],
+      "workload": "Undo and redo"
+    },
+    {
+      "case": "",
+      "library": "Yrs",
+      "max": 0.667,
+      "median": 0.6659999999999999,
+      "metric": "an undo, p50",
+      "min": 0.625,
+      "unit": "us",
+      "values": [
+        0.6659999999999999,
+        0.625,
+        0.667,
+        0.667,
+        0.6659999999999999
+      ],
+      "workload": "Undo and redo"
+    },
+    {
+      "case": "",
+      "library": "Yrs",
+      "max": 0.9169999999999999,
+      "median": 0.875,
+      "metric": "an undo, p99",
+      "min": 0.834,
+      "unit": "us",
+      "values": [
+        0.9169999999999999,
+        0.875,
+        0.875,
+        0.834,
+        0.875
+      ],
+      "workload": "Undo and redo"
+    },
+    {
+      "case": "",
+      "library": "Yrs",
+      "max": 1.2990840000000001,
+      "median": 1.247333,
+      "metric": "redo 2000 steps, one after another",
+      "min": 1.2006670000000002,
+      "unit": "ms",
+      "values": [
+        1.2990840000000001,
+        1.247333,
+        1.238375,
+        1.294541,
+        1.2006670000000002
+      ],
+      "workload": "Undo and redo"
+    },
+    {
+      "case": "",
+      "library": "Yrs",
+      "max": 0.583,
+      "median": 0.583,
+      "metric": "a redo, p50",
+      "min": 0.5419999999999999,
+      "unit": "us",
+      "values": [
+        0.583,
+        0.583,
+        0.583,
+        0.583,
+        0.5419999999999999
+      ],
+      "workload": "Undo and redo"
+    },
+    {
+      "case": "",
+      "library": "Yrs",
+      "max": 1.9589999999999999,
+      "median": 1.667,
+      "metric": "a redo, p99",
+      "min": 1.5,
+      "unit": "us",
+      "values": [
+        1.9589999999999999,
+        1.667,
+        1.583,
+        1.709,
+        1.5
+      ],
+      "workload": "Undo and redo"
+    },
+    {
+      "case": "",
+      "library": "Loro",
+      "max": 715.04475,
+      "median": 707.054667,
+      "metric": "undo 2000 steps, one after another",
+      "min": 703.5247909999999,
+      "unit": "ms",
+      "values": [
+        707.054667,
+        715.04475,
+        703.5247909999999,
+        711.5372920000001,
+        706.101291
+      ],
+      "workload": "Undo and redo"
+    },
+    {
+      "case": "",
+      "library": "Loro",
+      "max": 358.167,
+      "median": 353.125,
+      "metric": "an undo, p50",
+      "min": 345.95799999999997,
+      "unit": "us",
+      "values": [
+        345.95799999999997,
+        358.167,
+        356.25,
+        353.125,
+        350.083
+      ],
+      "workload": "Undo and redo"
+    },
+    {
+      "case": "",
+      "library": "Loro",
+      "max": 702.292,
+      "median": 694.375,
+      "metric": "an undo, p99",
+      "min": 685.4590000000001,
+      "unit": "us",
+      "values": [
+        694.375,
+        702.292,
+        686.4580000000001,
+        702.0,
+        685.4590000000001
+      ],
+      "workload": "Undo and redo"
+    },
+    {
+      "case": "",
+      "library": "Loro",
+      "max": 6.75725,
+      "median": 6.5595,
+      "metric": "redo 2000 steps, one after another",
+      "min": 6.478166,
+      "unit": "ms",
+      "values": [
+        6.478166,
+        6.75725,
+        6.540334,
+        6.5595,
+        6.596167
+      ],
+      "workload": "Undo and redo"
+    },
+    {
+      "case": "",
+      "library": "Loro",
+      "max": 3.25,
+      "median": 3.209,
+      "metric": "a redo, p50",
+      "min": 3.167,
+      "unit": "us",
+      "values": [
+        3.167,
+        3.25,
+        3.209,
+        3.25,
+        3.208
+      ],
+      "workload": "Undo and redo"
+    },
+    {
+      "case": "",
+      "library": "Loro",
+      "max": 6.667,
+      "median": 3.917,
+      "metric": "a redo, p99",
+      "min": 3.875,
+      "unit": "us",
+      "values": [
+        3.9160000000000004,
+        6.667,
+        3.917,
+        3.958,
+        3.875
+      ],
+      "workload": "Undo and redo"
+    }
+  ]
+}

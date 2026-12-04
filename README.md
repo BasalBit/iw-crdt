@@ -15,25 +15,29 @@ implementation of Yjs) and [Loro](https://github.com/loro-dev/loro) 1.19.1, each
 public API as its documentation shows. After every workload every replica of every library is
 checked against the text (and formatting) it must hold; the three pass every check. Medians of
 five runs, release build, on an Apple M4 Pro (14 cores, 24 GB), macOS 27.0.1, rustc 1.97.1, iw-crdt
-at `849d2e3d07db`. Lower is better in every row.
+at `f75f942abef8`. Lower is better in every row.
 
 | | iw-crdt | Yrs | Loro |
 |---|---:|---:|---:|
-| automerge-paper: 259,778 edits, a transaction each | 107 ms | 3.16 s | 123 ms |
-| automerge-paper: the same edits in one transaction | 102 ms | 31.67 s | 53.6 ms |
+| automerge-paper: 259,778 edits, a transaction each | 108 ms | 3.16 s | 122 ms |
+| automerge-paper: the same edits in one transaction | 101 ms | 31.36 s | 52.8 ms |
 | automerge-paper: memory held after the edits | 28.36 MB | 2.25 MB | 2.06 MB |
 | automerge-paper: snapshot size | 1.39 MB | 159.9 KB | 229.4 KB |
-| automerge-paper: load the snapshot, to the text | 70.7 ms | 2.62 ms | 0.23 ms |
-| automerge-paper: every update imported into a new replica | 66.3 ms | 2.63 ms | 4.40 ms |
-| friendsforever (2 writers): each keystroke made and sent, the other's taken | 34.9 ms | 92.7 ms | 823 ms |
-| friendsforever: a new replica takes those updates one by one | 22.3 ms | 15.9 ms | 682 ms |
-| Book of 660,000 words: load the snapshot, to the text | 9.96 ms | 5.61 ms | 5.68 ms |
+| automerge-paper: load the snapshot, to the text | 70.2 ms | 2.57 ms | 0.24 ms |
+| automerge-paper: every update imported into a new replica | 66.1 ms | 2.47 ms | 4.38 ms |
+| friendsforever (2 writers): each keystroke made and sent, the other's taken | 34.9 ms | 91.4 ms | 819 ms |
+| friendsforever: a new replica takes those updates one by one | 22.4 ms | 15.7 ms | 681 ms |
+| friendsforever: the same history as one update, into a new replica | 3.46 ms | 0.41 ms | 12.5 ms |
+| friendsforever: the updates sent, their size together | 946.9 KB | 362.1 KB | 2.28 MB |
+| Book of 660,000 words: load the snapshot, to the text | 9.92 ms | 5.46 ms | 5.85 ms |
 | Book: memory held after a load | 4.54 MB | 4.29 MB | 17.16 MB |
-| Book: another replica's keystroke taken, p99 | 3.0 µs | 0.7 µs | 7.8 µs |
-| Rich text: 130,081 keystrokes and 8,744 marks, a transaction each | 37.8 ms | 14.94 s | 129 ms |
-| Rich text: read the formatted text | 3.35 ms | 3.92 ms | 12.1 ms |
-| Two replicas, 5,000 offline edits each: one takes the other's | 7.89 ms | 15.1 ms | 10.9 ms |
-| Undo 2,000 steps of one's own among another's typing | 1.57 ms | 1.52 ms | 713 ms |
+| Book: a keystroke at its end and its update, p50 | 1.5 µs | 0.5 µs | 0.9 µs |
+| Book: another replica's keystroke taken, p99 | 3.0 µs | 0.6 µs | 7.8 µs |
+| Rich text: 130,081 keystrokes and 8,744 marks, a transaction each | 38.7 ms | 14.84 s | 128 ms |
+| Rich text: read the formatted text | 3.29 ms | 3.43 ms | 12.2 ms |
+| Two replicas, 5,000 offline edits each: one takes the other's | 7.80 ms | 15.1 ms | 10.9 ms |
+| Two replicas: the update of one's 5,000 edits, its size | 124.0 KB | 62.3 KB | 56.9 KB |
+| Undo 2,000 steps of one's own among another's typing | 1.52 ms | 1.40 ms | 707 ms |
 
 Each time is the whole workload on the wall clock, except a "p99", the 99th percentile of one
 operation; "memory held" is what a counting allocator sees the replica hold; a load runs from the
@@ -42,24 +46,31 @@ automerge-paper's is 223 KB). automerge-paper is the editing trace of a 100 KB p
 corrected a keystroke at a time; friendsforever two people typing one text at the same time; the
 rich text bold, italic, links and comments set while typing.
 
-In short: iw-crdt is the fastest of the three at making edits a transaction at a time (on every
-trace, the book and the rich text) and at taking another replica's offline edits. It is also the
-largest: after a single-writer trace it holds about 2 to 14 times the memory Yrs or Loro holds and
-writes 1.6 to 9 times their snapshot, and it is the slowest of the three to load a snapshot and to
-import a whole single-writer history. Yrs writes the smallest snapshots and takes another
-replica's keystroke the fastest, and is the slowest at local edits in a long text (3.2 s for
-automerge-paper, 15 s for the rich text). Loro loads the traces' and the rich text's snapshots the
-fastest (it decodes what is read when it is read) and applies a whole trace in one transaction the
-fastest, and is the slowest to take many small concurrent updates one by one and to undo among
-another replica's typing.
+In short: iw-crdt is the fastest of the three at applying edits made a transaction at a time (on
+every trace, the book and the rich text) and at taking another replica's offline edits. It is not
+the fastest at the smallest steps, and it is the largest. A keystroke at the end of a long
+document with its update costs it 1.5 µs where Yrs takes 0.5 and Loro 0.9 (at the end of
+automerge-paper 1.6 µs, Loro 0.8 and Yrs 35), and it takes another replica's keystroke in three to five times
+Yrs's time (Loro in about twice iw-crdt's). Its updates are the largest of the three: twice Yrs's
+and Loro's for 5,000 offline edits, and 2.6 times Yrs's for friendsforever's keystrokes sent one
+by one (Loro's are 2.4 times iw-crdt's). After a single-writer trace it holds about 2 to 14 times
+the memory Yrs or Loro holds and writes 1.6 to 9 times their snapshot, and it is the slowest of the
+three to load a snapshot and to import a whole single-writer history (66 ms for automerge-paper,
+where Yrs takes 2.5 and Loro 4.4). Yrs writes the smallest snapshots, takes another replica's
+keystroke and a whole history the fastest, and is the slowest at local edits in a long text (3.2 s
+for automerge-paper, 15 s for the rich text). Loro loads the traces' and the rich text's snapshots
+the fastest (it decodes what is read when it is read) and applies a whole trace in one transaction
+the fastest, and is the slowest to take many small concurrent updates one by one (681 ms for
+friendsforever's, where the same history as one update takes it 12.5 ms; its `import_batch` for
+many updates at once is not timed here) and to undo among another replica's typing.
 
 Run it yourself with `cargo run --release --manifest-path compare/Cargo.toml` (it downloads the
 editing traces of [josephg/editing-traces](https://github.com/josephg/editing-traces), CC BY 4.0,
 the first time; about seven minutes here). [`compare/README.md`](compare/README.md) has every
 table (six single-writer traces, two concurrent ones, keystrokes, the book, rich text, two
 replicas apart, undo and redo), how each workload runs, the choices that could favour one
-library, and the traces' attribution. What the three can do beyond what is timed, from their own
-documentation:
+library, and the traces' attribution; `compare/results/` holds the run quoted here, with every
+run's value. What the three can do beyond what is timed, from their own documentation:
 
 | | iw-crdt | Yrs | Loro |
 |---|---|---|---|

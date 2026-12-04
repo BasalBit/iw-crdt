@@ -263,7 +263,9 @@ Added (2026-12-04; nothing of the crate changed):
   and Loro (the editing traces of josephg/editing-traces, keystrokes from another replica, a book
   of 10,000 paragraphs, rich text, two replicas apart, undo and redo), checks every replica's text
   after each, and prints the tables the README's "How it compares with Yrs and Loro" takes its
-  numbers from.
+  numbers from. Its key numbers show where iw-crdt is behind too (a keystroke at the end of a long
+  document with its update, the size of updates, a whole history as one update), and the run the
+  README quotes is committed (`compare/results/`, every run's value).
 
 Fixed (2026-12-04; the format is unchanged, and so is every document shown):
 
