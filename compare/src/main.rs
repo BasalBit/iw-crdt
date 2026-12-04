@@ -291,7 +291,7 @@ fn machine() -> serde_json::Value {
 /// The numbers the repository's README shows: a label, then the workload, case and measure.
 /// An empty measure is the rich text's first one (named after its counts); "A book" takes the
 /// case of the size measured.
-const KEYS: [(&str, &str, &str, &str); 15] = [
+const KEYS: [(&str, &str, &str, &str); 19] = [
     (
         "automerge-paper: 259,778 edits, a transaction each",
         "Editing traces",
@@ -341,6 +341,18 @@ const KEYS: [(&str, &str, &str, &str); 15] = [
         "merge: a new replica takes every update, one by one",
     ),
     (
+        "friendsforever: the same history as one update, into a new replica",
+        "Concurrent editing traces",
+        "friendsforever",
+        "updates: import into a new replica, to the text",
+    ),
+    (
+        "friendsforever: the updates sent, their size together",
+        "Concurrent editing traces",
+        "friendsforever",
+        "updates sent, together",
+    ),
+    (
         "Book of 660,000 words: load the snapshot, to the text",
         "A book",
         "",
@@ -351,6 +363,12 @@ const KEYS: [(&str, &str, &str, &str); 15] = [
         "A book",
         "",
         "memory held after a load",
+    ),
+    (
+        "Book: a keystroke at its end and its update, p50",
+        "A book",
+        "",
+        "a keystroke at the end and its update, p50",
     ),
     (
         "Book: another replica's keystroke taken, p99",
@@ -375,6 +393,12 @@ const KEYS: [(&str, &str, &str, &str); 15] = [
         "Two replicas apart",
         "",
         "merge: A takes B's edits, to the text",
+    ),
+    (
+        "Two replicas: the update of one's 5,000 edits, its size",
+        "Two replicas apart",
+        "",
+        "A's edits: update size",
     ),
     (
         "Undo 2,000 steps of one's own among another's typing",
