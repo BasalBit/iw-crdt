@@ -8,6 +8,70 @@ updates.
 No dependency, `#![forbid(unsafe_code)]`, MIT (`LICENSE`). Version 0.1.0, not released yet
 (`CHANGELOG.md`, "Status" below).
 
+## How it compares with Yrs and Loro
+
+The same workloads, run with iw-crdt, [Yrs](https://github.com/y-crdt/y-crdt) 0.28.2 (the Rust
+implementation of Yjs) and [Loro](https://github.com/loro-dev/loro) 1.19.1, each used through its
+public API as its documentation shows. After every workload every replica of every library is
+checked against the text (and formatting) it must hold; the three pass every check. Medians of
+five runs, release build, on an Apple M4 Pro (14 cores, 24 GB), macOS 27.0.1, rustc 1.97.1, iw-crdt
+at `849d2e3d07db`. Lower is better in every row.
+
+| | iw-crdt | Yrs | Loro |
+|---|---:|---:|---:|
+| automerge-paper: 259,778 edits, a transaction each | 107 ms | 3.16 s | 123 ms |
+| automerge-paper: the same edits in one transaction | 102 ms | 31.67 s | 53.6 ms |
+| automerge-paper: memory held after the edits | 28.36 MB | 2.25 MB | 2.06 MB |
+| automerge-paper: snapshot size | 1.39 MB | 159.9 KB | 229.4 KB |
+| automerge-paper: load the snapshot, to the text | 70.7 ms | 2.62 ms | 0.23 ms |
+| automerge-paper: every update imported into a new replica | 66.3 ms | 2.63 ms | 4.40 ms |
+| friendsforever (2 writers): each keystroke made and sent, the other's taken | 34.9 ms | 92.7 ms | 823 ms |
+| friendsforever: a new replica takes those updates one by one | 22.3 ms | 15.9 ms | 682 ms |
+| Book of 660,000 words: load the snapshot, to the text | 9.96 ms | 5.61 ms | 5.68 ms |
+| Book: memory held after a load | 4.54 MB | 4.29 MB | 17.16 MB |
+| Book: another replica's keystroke taken, p99 | 3.0 µs | 0.7 µs | 7.8 µs |
+| Rich text: 130,081 keystrokes and 8,744 marks, a transaction each | 37.8 ms | 14.94 s | 129 ms |
+| Rich text: read the formatted text | 3.35 ms | 3.92 ms | 12.1 ms |
+| Two replicas, 5,000 offline edits each: one takes the other's | 7.89 ms | 15.1 ms | 10.9 ms |
+| Undo 2,000 steps of one's own among another's typing | 1.57 ms | 1.52 ms | 713 ms |
+
+Each time is the whole workload on the wall clock, except a "p99", the 99th percentile of one
+operation; "memory held" is what a counting allocator sees the replica hold; a load runs from the
+snapshot's bytes to the text in hand; Yrs's snapshots are in its v2 encoding (in the default v1,
+automerge-paper's is 223 KB). automerge-paper is the editing trace of a 100 KB paper, typed and
+corrected a keystroke at a time; friendsforever two people typing one text at the same time; the
+rich text bold, italic, links and comments set while typing.
+
+In short: iw-crdt is the fastest of the three at making edits a transaction at a time (on every
+trace, the book and the rich text) and at taking another replica's offline edits. It is also the
+largest: after a single-writer trace it holds about 2 to 14 times the memory Yrs or Loro holds and
+writes 1.6 to 9 times their snapshot, and it is the slowest of the three to load a snapshot and to
+import a whole single-writer history. Yrs writes the smallest snapshots and takes another
+replica's keystroke the fastest, and is the slowest at local edits in a long text (3.2 s for
+automerge-paper, 15 s for the rich text). Loro loads the traces' and the rich text's snapshots the
+fastest (it decodes what is read when it is read) and applies a whole trace in one transaction the
+fastest, and is the slowest to take many small concurrent updates one by one and to undo among
+another replica's typing.
+
+Run it yourself with `cargo run --release --manifest-path compare/Cargo.toml` (it downloads the
+editing traces of [josephg/editing-traces](https://github.com/josephg/editing-traces), CC BY 4.0,
+the first time; about seven minutes here). [`compare/README.md`](compare/README.md) has every
+table (six single-writer traces, two concurrent ones, keystrokes, the book, rich text, two
+replicas apart, undo and redo), how each workload runs, the choices that could favour one
+library, and the traces' attribution. What the three can do beyond what is timed, from their own
+documentation:
+
+| | iw-crdt | Yrs | Loro |
+|---|---|---|---|
+| A paragraph moves as itself (what others type into it meanwhile goes with it) | yes (sections) | no move operation | no move in a text (list items and tree nodes move) |
+| Undo of one's own changes among others' | built in | `UndoManager` | `UndoManager` |
+| A rule per mark key for text typed at its edges | yes | no | yes |
+| Besides rich text | fields of embeds, named maps | arrays, maps, XML, sub-documents | lists, movable lists, maps, trees, counters |
+| Earlier versions of a document | no | snapshots of a version, with garbage collection off | `checkout` of any version |
+| Wire format | its own | Yjs's | its own |
+| Other crates in its build; `unsafe` in its own sources | none; none | 33; yes | 106; yes |
+| Released on crates.io | no | since 2020 | since 2022 |
+
 ## Using it before a release
 
 Nothing is on crates.io yet. Depend on the repository, pinned to a commit so that a build does not
@@ -368,3 +432,8 @@ The long runs take their sizes and first seed from the environment (`CRDT_SESSIO
 (`.github/workflows/ci.yml`) runs the tests on stable and on 1.88.0, clippy, rustdoc and rustfmt on
 Linux and macOS at every push and pull request, and once a week the long runs on fresh seeds and each
 fuzz target for five minutes from its seed corpus.
+
+The comparison with Yrs and Loro ("How it compares with Yrs and Loro" above) is `compare/`, a
+package and workspace of its own that depends on the two libraries (the crate does not):
+`cargo run --release --manifest-path compare/Cargo.toml`, and `-- --quick --runs 1` for a short
+check that every library passes every workload.

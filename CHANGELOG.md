@@ -257,4 +257,12 @@ Fixed (2026-12-03; the format is unchanged, and so is everything a replica holds
   it names, and the rest go through the loop, where it waits. The same instructions as before the
   fix (35.2 and 172.0 ms). A test holds the operation that waits after a drop.
 
+Added (2026-12-04; nothing of the crate changed):
+
+- `compare/` (not part of the crate): one program that runs the same workloads with iw-crdt, Yrs
+  and Loro (the editing traces of josephg/editing-traces, keystrokes from another replica, a book
+  of 10,000 paragraphs, rich text, two replicas apart, undo and redo), checks every replica's text
+  after each, and prints the tables the README's "How it compares with Yrs and Loro" takes its
+  numbers from.
+
 Known limits are in the README ("Limits").
