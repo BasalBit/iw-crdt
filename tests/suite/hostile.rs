@@ -566,6 +566,55 @@ fn what_waits_beyond_an_operation_of_its_first_id_is_counted() {
     }
 }
 
+/// A forked writer's two operations of one id in one snapshot, one integrated and the other, the
+/// longer, waiting: the plan of the load took the longer for both, so what needs the integrated
+/// one counted as waiting, and the replica's own snapshot was refused with the limits it had.
+#[test]
+fn a_snapshot_with_two_operations_of_one_id_loads_with_its_limits() {
+    let mut base = new_doc(10);
+    typed(&mut base, 0, "hello");
+    let (s0, v0) = (base.snapshot(), base.version());
+    let mut q = limited(100, 2, &s0);
+    typed(&mut q, 5, "Q");
+    let uq = q.export_since(&v0);
+    let mut w = limited(100, 10, &s0);
+    w.import(&uq).unwrap();
+    let vw = w.version();
+    typed(&mut w, 6, "wwwww");
+    let uw = w.export_since(&vw); // 10@5..10, after 2@0
+    let mut x = limited(100, 10, &s0);
+    typed(&mut x, 2, "XXX");
+    let ux = x.export_since(&v0); // 10@5..8 after "he": the same first id, shorter
+    let mut y = limited(100, 11, &s0);
+    y.import(&ux).unwrap();
+    let vy = y.version();
+    for _ in 0..3 {
+        typed(&mut y, 5, "y");
+    }
+    let uy = y.export_since(&vy);
+    let mut d = limited(1, 20, &s0);
+    assert_eq!(d.import(&uw).unwrap().pending, 1);
+    d.import(&ux).unwrap();
+    assert_eq!(d.import(&uy).unwrap().pending, 0);
+    d.check_invariants().unwrap();
+    assert_eq!((d.text().as_str(), d.pending().ops), ("heXXXyyyllo", 1));
+    let snapshot = d.snapshot();
+    let loaded = limited(1, 21, &snapshot);
+    loaded.check_invariants().unwrap();
+    assert_eq!(
+        (
+            loaded.text(),
+            loaded.digest(),
+            loaded.version(),
+            loaded.pending()
+        ),
+        (d.text(), d.digest(), d.version(), d.pending())
+    );
+    let mut e = limited(1, 22, &s0);
+    assert_eq!(e.import(&snapshot).unwrap().pending, 1);
+    assert_eq!(e.digest(), d.digest());
+}
+
 /// An update put together by hand, version 3: `ops` are its operations, written after a table
 /// of no strings and the peers `peers`.
 fn update_v3(peers: &[u64], count: &[u8], ops: &[u8]) -> Vec<u8> {

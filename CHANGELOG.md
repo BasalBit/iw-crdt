@@ -283,6 +283,17 @@ Fixed (2026-12-04; the format is unchanged, and so is every document shown):
   is counted as waiting by the plan of an import: it was counted as gone, and stayed waiting for the
   rest of its counters, so one more operation (and its bytes) could wait than the limits allow. Of two
   such operations the plan also weighs the one that is kept, the longer.
+- **A snapshot with two operations of one id, one integrated and the other, longer, waiting** (a
+  forked writer's two, as a replica that took both writes them) loads again with the limits its
+  replica had. The plan of what waits took the longer for both, so everything that needs the
+  integrated one was counted as waiting: the replica's own snapshot was refused
+  (`Error::Limit(PendingOps)`) where its waiting operations were within the limits, and an import
+  of it said more of it waited than did. The plan keeps the others of an id apart, and one that is
+  ready is integrated where the longest waits; the longest, made ready by it, is compared with
+  nothing, as an operation that waits (FORMAT.md, "One operation an id"). On the inputs of the fuzz
+  corpora the engine before these fixes answers the same but for the counts: 34 imports said more
+  of them waited than did, and 21 inputs refused for a limit are refused for two operations of one
+  id.
 - Tests hold each check of the decoder at its edge (a count of operations past what the bytes can
   hold, a varint with bits past 64, a key one byte past `max_key_bytes`, a copy of its own insertion's
   counters, a range past 2^53): a decoder without any one of them passed every test before.

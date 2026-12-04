@@ -1,6 +1,7 @@
 //! Sync: updates imported (checked, then integrated, or refused whole),
 //! exported by version, and snapshots.
 
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::sync::Arc;
 
@@ -371,19 +372,20 @@ impl Doc {
             self.settle();
             return Ok(out);
         }
-        let (waiting, missing) = self.plan(&new, policy)?;
+        let plan = self.plan(&new, policy)?;
         // The operations of one update are compared with each other whether they wait or
         // not: an update that holds two that differ is refused whole, whatever came before
         // it (what waits is still not compared with what was integrated before: anybody
         // can make up what waits, and it must not stand in the way of the operation
         // itself; one that differs from it when it wakes is dropped, `wake`).
         check_input(
-            new.iter()
-                .filter(|op| waiting_too || !waiting.contains(&(op.id.peer, op.id.counter))),
+            new.iter().filter(|op| {
+                waiting_too || !plan.uncompared.contains(&(op.id.peer, op.id.counter))
+            }),
         )?;
-        out.pending = waiting.len();
+        out.pending = plan.waiting.len();
         if policy == ImportPolicy::RejectIfPending
-            && let Some(missing) = missing
+            && let Some(missing) = plan.missing
         {
             return Err(Error::WouldWait { missing });
         }
@@ -445,21 +447,35 @@ impl Doc {
         true
     }
 
-    /// What an import of `new` would do, without doing it: the operations of it
+    /// What an import of `new` would do, without doing it ([`Plan`]): the operations of it
     /// that would wait, with the first id one of them lacks. `Err` when more would
     /// wait than may. Looks at `new` and at what of the waiting operations it would
     /// make ready, and at nothing else.
-    fn plan(&self, new: &[Op], policy: ImportPolicy) -> Result<(BTreeSet<Key>, Option<Id>), Error> {
+    fn plan(&self, new: &[Op], policy: ImportPolicy) -> Result<Plan, Error> {
         let mut vv: HashMap<PeerId, u64> = HashMap::new();
         let get = |vv: &HashMap<PeerId, u64>, p: PeerId| {
             vv.get(&p).copied().unwrap_or_else(|| self.vv_of(p))
         };
-        // The operations of the update by their first ids (the longer of two).
+        // The operations of the update by their first ids: the longest of each (of those that
+        // wait, the longest of an id is kept, `Pending::add`), and the others of an id apart. One
+        // of those may be ready where the longest waits: a forked writer's two operations of one
+        // id in a snapshot (an update that holds two that differ is refused). It is integrated,
+        // and the longest waits for the rest of its counters.
         let mut cand: BTreeMap<Key, &Op> = BTreeMap::new();
+        let mut others: BTreeMap<Key, Vec<&Op>> = BTreeMap::new();
         for op in new {
-            let e = cand.entry((op.id.peer, op.id.counter)).or_insert(op);
-            if e.len < op.len {
-                *e = op;
+            match cand.entry((op.id.peer, op.id.counter)) {
+                Entry::Vacant(e) => {
+                    e.insert(op);
+                }
+                Entry::Occupied(mut e) => {
+                    let other = if e.get().len < op.len {
+                        std::mem::replace(e.get_mut(), op)
+                    } else {
+                        op
+                    };
+                    others.entry(*e.key()).or_default().push(other);
+                }
             }
         }
         let mut work: VecDeque<Key> = new.iter().map(|op| (op.id.peer, op.id.counter)).collect();
@@ -467,51 +483,84 @@ impl Doc {
         // are done with.
         let mut waits: BTreeMap<Key, Vec<Key>> = BTreeMap::new();
         let mut done: BTreeSet<Key> = BTreeSet::new();
+        // (A key with several operations is noted once under an id, or each wake of it would
+        // look at it as often as it was noted, and note it as often again.)
+        let wait = |waits: &mut BTreeMap<Key, Vec<Key>>, id: Id, k: Key, once: bool| {
+            let e = waits.entry((id.peer, id.counter)).or_default();
+            if !once || !e.contains(&k) {
+                e.push(k);
+            }
+        };
+        // Keys whose longest operation was made ready by another of its id (it waited, and is
+        // compared with nothing, as one that waits).
+        let mut late: BTreeSet<Key> = BTreeSet::new();
         while let Some(k) = work.pop_front() {
-            let op: &Op = match cand.get(&k) {
-                Some(op) => op,
-                None => match self.pending.ops.get(&k) {
-                    Some(w) if !done.contains(&k) => &w.op,
-                    _ => continue,
-                },
-            };
-            match missing_of(op, |p| get(&vv, p)) {
-                Some(id) => waits.entry((id.peer, id.counter)).or_default().push(k),
-                None => {
-                    let p = op.id.peer;
-                    let from = get(&vv, p);
-                    let to = from.max(op.end());
-                    let of_input = cand.remove(&k).is_some();
-                    match self.pending.ops.get(&k) {
-                        Some(w) if w.op.end() <= to => {
-                            done.insert(k);
+            if let Some(&op) = cand.get(&k) {
+                let several = others.contains_key(&k);
+                match missing_of(op, |p| get(&vv, p)) {
+                    Some(id) => {
+                        wait(&mut waits, id, k, several);
+                        // Another of its id may be ready: it is integrated, and what it gives
+                        // wakes the longest if that is what it waits for.
+                        let Some(list) = others.get_mut(&k) else {
+                            continue;
+                        };
+                        let mut i = 0;
+                        while i < list.len() {
+                            match missing_of(list[i], |p| get(&vv, p)) {
+                                Some(id) => {
+                                    wait(&mut waits, id, k, true);
+                                    i += 1;
+                                }
+                                None => {
+                                    let o = list.swap_remove(i);
+                                    let to = self.give(o, &mut vv, &mut waits, &mut work);
+                                    late.insert(k);
+                                    if self.pending.ops.get(&k).is_some_and(|w| w.op.end() <= to) {
+                                        done.insert(k);
+                                    }
+                                }
+                            }
                         }
-                        // One that waited with the same first id and goes further than the
-                        // operation of the update is not forgotten (`forget_known`): it goes on
-                        // waiting, or is made ready, as any other that waits.
-                        Some(_) if of_input => work.push_back(k),
-                        _ => {}
                     }
-                    vv.insert(p, to);
-                    let keys: Vec<Key> = waits.range((p, 0)..(p, to)).map(|(k, _)| *k).collect();
-                    for wk in keys {
-                        work.extend(waits.remove(&wk).unwrap_or_default());
+                    None => {
+                        let to = self.give(op, &mut vv, &mut waits, &mut work);
+                        cand.remove(&k);
+                        others.remove(&k);
+                        match self.pending.ops.get(&k) {
+                            Some(w) if w.op.end() <= to => {
+                                done.insert(k);
+                            }
+                            // One that waited with the same first id and goes further than the
+                            // operation of the update is not forgotten (`forget_known`): it goes
+                            // on waiting, or is made ready, as any other that waits.
+                            Some(_) => work.push_back(k),
+                            None => {}
+                        }
                     }
-                    work.extend(self.pending.waiting_for(p, from, to));
+                }
+            } else if let Some(w) = self.pending.ops.get(&k)
+                && !done.contains(&k)
+            {
+                match missing_of(&w.op, |p| get(&vv, p)) {
+                    Some(id) => wait(&mut waits, id, k, false),
+                    None => {
+                        self.give(&w.op, &mut vv, &mut waits, &mut work);
+                        done.insert(k);
+                    }
                 }
             }
         }
-        // Those that waited already are no more than they were.
-        let more = cand
-            .iter()
-            .filter(|(k, _)| !self.pending.ops.contains_key(k))
-            .count();
+        // What waits then: what waited and is not done with, and what of the update waits under
+        // a key that nothing waited under, or one whose operation is done with.
+        let waits_again = |k: &Key| self.pending.ops.contains_key(k) && !done.contains(k);
+        let more = cand.keys().filter(|k| !waits_again(k)).count();
         // What each key holds then: of an operation that waits already and one of the update
         // with its first id, the longer one (`Pending::add`; the one that waited, of two as long).
         let bytes: usize = cand
             .iter()
             .map(|(k, op)| match self.pending.ops.get(k) {
-                Some(w) if w.op.len >= op.len => w.op.weight(),
+                Some(w) if waits_again(k) && w.op.len >= op.len => w.op.weight(),
                 _ => op.weight(),
             })
             .sum();
@@ -532,7 +581,34 @@ impl Doc {
             }
         }
         let missing = cand.values().find_map(|op| missing_of(op, |p| get(&vv, p)));
-        Ok((cand.into_keys().collect(), missing))
+        let waiting: BTreeSet<Key> = cand.into_keys().collect();
+        late.extend(waiting.iter().copied());
+        Ok(Plan {
+            waiting,
+            uncompared: late,
+            missing,
+        })
+    }
+
+    /// In a plan: `op` is integrated, which gives the counters of its peer up to its end; what
+    /// waited for one of them is looked at again. Returns what is integrated of its peer then.
+    fn give(
+        &self,
+        op: &Op,
+        vv: &mut HashMap<PeerId, u64>,
+        waits: &mut BTreeMap<Key, Vec<Key>>,
+        work: &mut VecDeque<Key>,
+    ) -> u64 {
+        let p = op.id.peer;
+        let from = vv.get(&p).copied().unwrap_or_else(|| self.vv_of(p));
+        let to = from.max(op.end());
+        vv.insert(p, to);
+        let keys: Vec<Key> = waits.range((p, 0)..(p, to)).map(|(k, _)| *k).collect();
+        for wk in keys {
+            work.extend(waits.remove(&wk).unwrap_or_default());
+        }
+        work.extend(self.pending.waiting_for(p, from, to));
+        to
     }
 
     fn integrate_ready(&mut self, op: Op) {
@@ -659,6 +735,17 @@ impl Doc {
         }
         integrated
     }
+}
+
+/// What an import would do ([`Doc::plan`]).
+struct Plan {
+    /// The keys of the operations of the input that would wait.
+    waiting: BTreeSet<Key>,
+    /// Those, and the keys whose longest operation another of its id makes ready (a snapshot's
+    /// operations that wait are compared with nothing).
+    uncompared: BTreeSet<Key>,
+    /// The first id one of them lacks.
+    missing: Option<Id>,
 }
 
 /// What a run of an import leaves to be settled ([`Doc::after_drops`]): the operations it
