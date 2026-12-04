@@ -1,7 +1,8 @@
 //! Several updates in one input (`u16le length | bytes` each) imported with `import_batch`, in
-//! the order given and reversed, into an empty replica and into one with history: the two
-//! orders are taken or refused alike and give the same replica; one by one each import is
-//! checked as an import is; a batch of one is an import.
+//! the order given and reversed, into an empty replica, into one with history and into one with
+//! tight limits: the two orders are taken or refused alike and give the same replica; one by one
+//! each import is checked as an import is (what waits from the parts before it among what it
+//! wakes, and within the limits); a batch of one is an import.
 
 use crate::{check, empty, history_doc, split};
 use iw_crdt::Doc;
@@ -51,5 +52,6 @@ pub fn run(data: &[u8]) {
         let parts = split(data, 8);
         both(|| empty(9), &parts, data.len());
         both(|| history_doc(9), &parts, data.len());
+        both(super::import_update::tight, &parts, data.len());
     });
 }

@@ -3,8 +3,9 @@
 //! nothing changes; taken, the replica is whole (`check_invariants`, change sets that give the
 //! text, a snapshot that loads back the same, bounded memory), the same bytes again change
 //! nothing, and a replica that imports its snapshot shows the same. A third replica takes the
-//! bytes as a server does (`RejectIfPending`) with tight limits, and loads again what it took
-//! with those limits.
+//! bytes as a server does (`RejectIfPending`: nothing of them waits) with tight limits, and loads
+//! again what it took with those limits; a fourth has the same limits and keeps what waits
+//! (within them).
 
 use crate::{check, doc_id, empty, history_doc};
 use iw_crdt::{Doc, DocOptions, Error, ImportPolicy, Imported, Limits, PeerId};
@@ -12,8 +13,12 @@ use iw_crdt::{Doc, DocOptions, Error, ImportPolicy, Imported, Limits, PeerId};
 fn one(mut d: Doc, data: &[u8], policy: ImportPolicy) {
     let take = |d: &mut Doc| -> Result<Imported, Error> { d.import_with(data, policy) };
     let mut mirror = check::units(&d);
-    if check::import(&mut d, &mut mirror, data.len(), take).is_err() {
+    let before = d.pending().ops;
+    let Ok(imported) = check::import(&mut d, &mut mirror, data.len(), take) else {
         return;
+    };
+    if policy == ImportPolicy::RejectIfPending {
+        check::nothing_waits(&d, before, &imported);
     }
     let was = check::full(&d);
     let again = take(&mut d);
@@ -40,7 +45,7 @@ fn one(mut d: Doc, data: &[u8], policy: ImportPolicy) {
 }
 
 /// A replica with tight limits.
-fn tight() -> Doc {
+pub fn tight() -> Doc {
     let limits = Limits {
         max_input_bytes: 8 << 10,
         max_pending_ops: 4,
@@ -63,5 +68,6 @@ pub fn run(data: &[u8]) {
         one(empty(9), data, ImportPolicy::KeepPending);
         one(history_doc(9), data, ImportPolicy::KeepPending);
         one(tight(), data, ImportPolicy::RejectIfPending);
+        one(tight(), data, ImportPolicy::KeepPending);
     });
 }

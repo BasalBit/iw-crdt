@@ -1001,6 +1001,7 @@ impl Run {
                 if *strict {
                     // As a server takes it: refused whole when anything of it would wait.
                     let d = &mut self.docs[to];
+                    let before = d.pending().ops;
                     let r = if self.check {
                         check::import(d, &mut self.mirrors[to], u.len(), |d| {
                             d.import_with(&u, ImportPolicy::RejectIfPending)
@@ -1009,7 +1010,12 @@ impl Run {
                         d.import_with(&u, ImportPolicy::RejectIfPending)
                     };
                     match r {
-                        Ok(_) | Err(Error::WouldWait { .. }) => {}
+                        Ok(imported) => {
+                            if self.check {
+                                check::nothing_waits(d, before, &imported);
+                            }
+                        }
+                        Err(Error::WouldWait { .. }) => {}
                         Err(e) => panic!("replica {to} refused an honest update: {e}"),
                     }
                 } else {

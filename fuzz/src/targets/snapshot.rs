@@ -31,6 +31,7 @@ fn load(data: &[u8]) {
     if let Err(e) = d.check_invariants() {
         panic!("loaded: {e}");
     }
+    check::within_limits(&d);
     check::roundtrip(&d);
     // In another unit, the same.
     let o = DocOptions {

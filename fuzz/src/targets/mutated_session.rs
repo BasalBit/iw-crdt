@@ -17,6 +17,7 @@ fn take_one(run: &mut Run, t: usize, u: &[u8], forked: &mut bool) {
             if let Err(e) = run.docs[t].check_invariants() {
                 panic!("replica {t}: {e}");
             }
+            check::within_limits(&run.docs[t]);
         }
         Err(Error::Conflict(_)) => *forked = true,
         Err(e) => panic!("an export of a replica that took the input is refused: {e}"),

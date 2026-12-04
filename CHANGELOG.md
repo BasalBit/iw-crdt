@@ -283,6 +283,13 @@ Fixed (2026-12-04; the format is unchanged, and so is every document shown):
   such operations the plan also weighs the one that is kept, the longer.
 - Tests hold each check of the decoder at its edge (a count of operations past what the bytes can
   hold, a varint with bits past 64, a key one byte past `max_key_bytes`, a copy of its own insertion's
-  counters, a range past 2^53): removing any one of them made no test fail.
+  counters, a range past 2^53): a decoder without any one of them passed every test before.
+- `fuzz/`: the targets hold what an accepted import leaves to the limits (waiting operations and
+  bytes, keys and strings), to `Imported::pending`, and to `RejectIfPending` (nothing of it waits);
+  `import_update` and `import_batch` also import into a replica with tight limits that keeps what
+  waits, and the memory a replica may hold beside what is in proportion to the input is 256 KB (it
+  was 2 MB; every input of the corpora is within it). On the code before the fix above,
+  `import_batch` fails on an input of three updates: "an import that says 0 of it wait left 10
+  waiting where 1 waited".
 
 Known limits are in the README ("Limits").

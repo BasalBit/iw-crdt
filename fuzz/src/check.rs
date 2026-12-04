@@ -1,12 +1,13 @@
 //! What every input must pass: refused input changes nothing; accepted input leaves the
-//! engine's invariants whole, change sets that give the text, a snapshot that loads back to
-//! the same document, memory in proportion to the input, no leak, and no input that takes long.
+//! engine's invariants whole, change sets that give the text, what it holds within its limits
+//! and what waits as the import counts it, a snapshot that loads back to the same document,
+//! memory in proportion to the input, no leak, and no input that takes long.
 
 use std::io::Write as _;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use iw_crdt::{Chunk, Doc, Error, Id, Imported, PeerId, Unit, VersionVector};
+use iw_crdt::{Chunk, Doc, Error, Id, Imported, PeerId, Unit, Value, VersionVector};
 
 use crate::alloc;
 
@@ -148,9 +149,12 @@ pub fn follow(mirror: &mut Vec<u32>, d: &mut Doc) -> Result<(), String> {
 
 /// The most a replica may hold after taking `input` bytes, more than it held before: the
 /// README's bound (about 50 bytes a byte in the worst shapes known, up to about 300 for a move
-/// of many sections, beside about a megabyte) with room.
+/// of many sections) with room, beside 256 KB: the 95 KB of tables a replica makes at its first
+/// operation, with room (the README's "about a megabyte" is for a replica of any size, whose
+/// tables can grow by their own size at one operation; the targets' replicas are small). Every
+/// input of the corpora of 2026-12-03 is within it.
 pub fn held_bound(input: usize) -> usize {
-    (2 << 20) + 400 * input
+    (256 << 10) + 400 * input
 }
 
 /// The most it may allocate at once while taking it.
@@ -185,7 +189,7 @@ pub fn import(
                 "a refused input ({e}) reported changes: {sets:?}"
             );
         }
-        Ok(_) => {
+        Ok(imported) => {
             if let Err(e) = d.check_invariants() {
                 panic!("after an import: {e}");
             }
@@ -198,6 +202,22 @@ pub fn import(
                 (before.undo, before.redo),
                 "an import changed what can be undone"
             );
+            within_limits(d);
+            // What waits after it is what waited and was not woken, and what of it waits, which
+            // it counts.
+            assert!(
+                imported.pending <= after.pending,
+                "an import says {} of it wait, and {} wait",
+                imported.pending,
+                after.pending
+            );
+            assert!(
+                after.pending <= before.pending + imported.pending,
+                "an import that says {} of it wait left {} waiting where {} waited",
+                imported.pending,
+                after.pending,
+                before.pending
+            );
             assert!(
                 held <= held_bound(input),
                 "an input of {input} bytes made the replica hold {held} bytes more"
@@ -209,6 +229,78 @@ pub fn import(
         "an input of {input} bytes took {peak} bytes at once"
     );
     r
+}
+
+/// An import taken with `ImportPolicy::RejectIfPending` (`imported`; `before`: what waited
+/// before it): nothing of it waits, and nothing more waits than before.
+pub fn nothing_waits(d: &Doc, before: usize, imported: &Imported) {
+    assert_eq!(
+        imported.pending, 0,
+        "an import that refuses what would wait says some of it waits"
+    );
+    assert!(
+        d.pending().ops <= before,
+        "an import that refuses what would wait left {} waiting where {before} waited",
+        d.pending().ops
+    );
+}
+
+/// What a replica holds is within its limits: what waits (operations and bytes), and the keys
+/// and strings it shows (every one came through the decoder or a transaction, which refuse
+/// longer ones).
+pub fn within_limits(d: &Doc) {
+    let limits = &d.options().limits;
+    let p = d.pending();
+    assert!(
+        p.ops <= limits.max_pending_ops && p.bytes <= limits.max_pending_bytes,
+        "{} operations and {} bytes wait, past the limits ({} and {})",
+        p.ops,
+        p.bytes,
+        limits.max_pending_ops,
+        limits.max_pending_bytes
+    );
+    let key = |k: &str, what: &str| {
+        assert!(
+            k.len() <= limits.max_key_bytes,
+            "{what} of {} bytes, past max_key_bytes ({})",
+            k.len(),
+            limits.max_key_bytes
+        );
+    };
+    let value = |v: &Value, what: &str| {
+        let n = match v {
+            Value::Str(s) => s.len(),
+            Value::Bytes(b) => b.len(),
+            _ => 0,
+        };
+        assert!(
+            n <= limits.max_string_bytes,
+            "{what} of {n} bytes, past max_string_bytes ({})",
+            limits.max_string_bytes
+        );
+    };
+    for c in d.chunks() {
+        let marks = match &c {
+            Chunk::Text { marks, .. } | Chunk::Embed { marks, .. } => marks,
+        };
+        for (k, v) in marks.iter() {
+            key(k, "a mark's key");
+            value(v, "a mark's value");
+        }
+        if let Chunk::Embed { id, .. } = c {
+            for (k, v) in d.fields(id) {
+                key(&k, "a field's name");
+                value(&v, "a field's value");
+            }
+        }
+    }
+    for m in d.map_names() {
+        key(&m, "a map's name");
+        for (k, v) in d.map_entries(&m) {
+            key(&k, "a map's key");
+            value(&v, "a map's value");
+        }
+    }
 }
 
 /// A snapshot of `d` loads back to the same replica (with its peer: the same bytes again).
