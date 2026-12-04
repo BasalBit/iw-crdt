@@ -365,15 +365,18 @@ What was tested, and how:
   none of them did the replicas diverge, a character, a paragraph or their order get lost or doubled,
   or an undo or a redo miss its place. 13 of the 140,000 sessions failed a check of the editor's (each
   fails the same way on the crate before the fuzzing's fixes), each where two writers' changes met at
-  one place at the same moment, and in each the crate did what its rules say: 8 a mark the check
-  expected on text typed beside or inside a formatted range at the same time as the formatting (in 7
-  a deleted character or paragraph marker lay between the text and the range); 2 where words typed
-  into a paragraph that another writer removed or joined at the same time show as
-  a paragraph of their own, which the checks read as an effect of an undo, or as a paragraph a move
-  should have taken along; 2 the style of a paragraph that is not shown (a redo removed it again; an
-  undo took out the only words it showed), which the check reads as if it were shown; 1 text typed at
-  the end of a paragraph at the same moment as an image was put after it, which belongs to the image's
-  section and stays with the image when the paragraph is moved and the move undone. On a document of
+  one place at the same moment. Ten are of kinds that are understood, in which the crate did what its
+  rules say: 8 a mark the check expected on text typed beside or inside a formatted range at the same
+  time as the formatting (in 7 a deleted character or paragraph marker lay between the text and the
+  range); 1 where words typed into a paragraph that another writer removed or joined at the same time
+  show as a paragraph of their own, which the check reads as an effect of an undo; 1 text typed at the
+  end of a paragraph at the same moment as an image was put after it, which belongs to the image's
+  section and stays with the image when the paragraph is moved and the move undone. Three are of
+  kinds not yet understood, and are still being looked into: 1 where words typed into a paragraph
+  that another writer removed or joined at the same time show as a paragraph of their own, which the
+  check reads as a paragraph a move should have taken along; 2 the style of a paragraph that is not
+  shown (a redo removed it again; an undo took out the only words it showed), which the check reads
+  as if it were shown. On a document of
   10,000 paragraphs a move takes about 0.015 ms in the crate (the move, its update and the close of its
   undo group; 0.07 ms with the editor's own work around it) and adds about 20 bytes to a snapshot.
 - **Hostile input**: an hour of crafted and mutated updates imported as a server receives them,
