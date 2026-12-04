@@ -15,29 +15,29 @@ implementation of Yjs) and [Loro](https://github.com/loro-dev/loro) 1.19.1, each
 public API as its documentation shows. After every workload every replica of every library is
 checked against the text (and formatting) it must hold; the three pass every check. Medians of
 five runs, release build, on an Apple M4 Pro (14 cores, 24 GB), macOS 27.0.1, rustc 1.97.1, iw-crdt
-at `f75f942abef8`. Lower is better in every row.
+at `a367083c07b6`. Lower is better in every row.
 
 | | iw-crdt | Yrs | Loro |
 |---|---:|---:|---:|
-| automerge-paper: 259,778 edits, a transaction each | 108 ms | 3.16 s | 122 ms |
-| automerge-paper: the same edits in one transaction | 101 ms | 31.36 s | 52.8 ms |
+| automerge-paper: 259,778 edits, a transaction each | 106 ms | 3.15 s | 121 ms |
+| automerge-paper: the same edits in one transaction | 101 ms | 31.26 s | 52.3 ms |
 | automerge-paper: memory held after the edits | 28.36 MB | 2.25 MB | 2.06 MB |
 | automerge-paper: snapshot size | 1.39 MB | 159.9 KB | 229.4 KB |
-| automerge-paper: load the snapshot, to the text | 70.2 ms | 2.57 ms | 0.24 ms |
-| automerge-paper: every update imported into a new replica | 66.1 ms | 2.47 ms | 4.38 ms |
-| friendsforever (2 writers): each keystroke made and sent, the other's taken | 34.9 ms | 91.4 ms | 819 ms |
-| friendsforever: a new replica takes those updates one by one | 22.4 ms | 15.7 ms | 681 ms |
-| friendsforever: the same history as one update, into a new replica | 3.46 ms | 0.41 ms | 12.5 ms |
+| automerge-paper: load the snapshot, to the text | 70.8 ms | 2.60 ms | 0.25 ms |
+| automerge-paper: every update imported into a new replica | 66.0 ms | 2.48 ms | 4.44 ms |
+| friendsforever (2 writers): each keystroke made and sent, the other's taken | 35.0 ms | 93.2 ms | 823 ms |
+| friendsforever: a new replica takes those updates one by one | 22.4 ms | 16.2 ms | 681 ms |
+| friendsforever: the same history as one update, into a new replica | 3.50 ms | 0.41 ms | 12.4 ms |
 | friendsforever: the updates sent, their size together | 946.9 KB | 362.1 KB | 2.28 MB |
-| Book of 660,000 words: load the snapshot, to the text | 9.92 ms | 5.46 ms | 5.85 ms |
+| Book of 660,000 words: load the snapshot, to the text | 9.91 ms | 5.58 ms | 5.89 ms |
 | Book: memory held after a load | 4.54 MB | 4.29 MB | 17.16 MB |
-| Book: a keystroke at its end and its update, p50 | 1.5 µs | 0.5 µs | 0.9 µs |
-| Book: another replica's keystroke taken, p99 | 3.0 µs | 0.6 µs | 7.8 µs |
-| Rich text: 130,081 keystrokes and 8,744 marks, a transaction each | 38.7 ms | 14.84 s | 128 ms |
-| Rich text: read the formatted text | 3.29 ms | 3.43 ms | 12.2 ms |
-| Two replicas, 5,000 offline edits each: one takes the other's | 7.80 ms | 15.1 ms | 10.9 ms |
+| Book: a keystroke at its end and its update, p50 | 1.6 µs | 0.5 µs | 0.8 µs |
+| Book: another replica's keystroke taken, p99 | 3.0 µs | 0.6 µs | 7.7 µs |
+| Rich text: 130,081 keystrokes and 8,744 marks, a transaction each | 38.6 ms | 14.79 s | 127 ms |
+| Rich text: read the formatted text | 3.31 ms | 3.43 ms | 12.0 ms |
+| Two replicas, 5,000 offline edits each: one takes the other's | 7.88 ms | 15.1 ms | 10.9 ms |
 | Two replicas: the update of one's 5,000 edits, its size | 124.0 KB | 62.3 KB | 56.9 KB |
-| Undo 2,000 steps of one's own among another's typing | 1.52 ms | 1.40 ms | 707 ms |
+| Undo 2,000 steps of one's own among another's typing | 1.56 ms | 1.39 ms | 709 ms |
 
 Each time is the whole workload on the wall clock, except a "p99", the 99th percentile of one
 operation; "memory held" is what a counting allocator sees the replica hold; a load runs from the
@@ -49,20 +49,21 @@ rich text bold, italic, links and comments set while typing.
 In short: iw-crdt is the fastest of the three at applying edits made a transaction at a time (on
 every trace, the book and the rich text) and at taking another replica's offline edits. It is not
 the fastest at the smallest steps, and it is the largest. A keystroke at the end of a long
-document with its update costs it 1.5 µs where Yrs takes 0.5 and Loro 0.9 (at the end of
-automerge-paper 1.6 µs, Loro 0.8 and Yrs 35), and it takes another replica's keystroke in three to five times
-Yrs's time (Loro in about twice iw-crdt's). Its updates are the largest of the three: twice Yrs's
-and Loro's for 5,000 offline edits, and 2.6 times Yrs's for friendsforever's keystrokes sent one
-by one (Loro's are 2.4 times iw-crdt's). After a single-writer trace it holds about 2 to 14 times
-the memory Yrs or Loro holds and writes 1.6 to 9 times their snapshot, and it is the slowest of the
-three to load a snapshot and to import a whole single-writer history (66 ms for automerge-paper,
-where Yrs takes 2.5 and Loro 4.4). Yrs writes the smallest snapshots, takes another replica's
-keystroke and a whole history the fastest, and is the slowest at local edits in a long text (3.2 s
-for automerge-paper, 15 s for the rich text). Loro loads the traces' and the rich text's snapshots
-the fastest (it decodes what is read when it is read) and applies a whole trace in one transaction
-the fastest, and is the slowest to take many small concurrent updates one by one (681 ms for
-friendsforever's, where the same history as one update takes it 12.5 ms; its `import_batch` for
-many updates at once is not timed here) and to undo among another replica's typing.
+document with its update costs it 1.6 µs where Yrs takes 0.5 and Loro 0.8 (at the end of
+automerge-paper the same 1.6 and 0.8, and Yrs 35), and it takes another replica's keystroke in
+three to five times Yrs's time (Loro in about twice iw-crdt's). Its updates are about twice the
+size of Yrs's and Loro's for 5,000 offline edits, and 2.6 times Yrs's for friendsforever's
+keystrokes sent one by one (Loro's are 2.4 times iw-crdt's there). After a single-writer trace it
+holds about 2 to 14 times the memory Yrs or Loro holds and writes 1.6 to 9 times their snapshot,
+and it is the slowest of the three to load a snapshot and to import a whole single-writer history
+(66 ms for automerge-paper, where Yrs takes 2.5 and Loro 4.4). Yrs writes the smallest snapshots,
+takes another replica's keystroke and a whole history the fastest, and is the slowest at local
+edits in a long text (3.2 s for automerge-paper, 15 s for the rich text). Loro loads the traces'
+and the rich text's snapshots the fastest (it decodes what is read when it is read) and applies a
+whole trace in one transaction the fastest, and is the slowest to take many small concurrent
+updates one by one (681 ms for friendsforever's, where the same history as one update takes it
+12.4 ms; its `import_batch` for many updates at once is not timed here) and to undo among another
+replica's typing.
 
 Run it yourself with `cargo run --release --manifest-path compare/Cargo.toml` (it downloads the
 editing traces of [josephg/editing-traces](https://github.com/josephg/editing-traces), CC BY 4.0,
@@ -389,10 +390,19 @@ What was tested, and how:
   changes after it. No other panic, no timeout (those it reported came while the machine slept or
   stalled; each such input takes under 0.2 s), no leak. The five targets that import ran 30 minutes
   more each on the last change of 2026-12-03, an import ready in order made as cheap as before those
-  fixes (36 million executions): nothing found. Of the inputs the byte targets kept (their
-  corpora), imported or loaded in a release build: beyond the 95 KB of tables a replica makes at its
-  first operation, at most 33 bytes held a byte of input (inputs of 1 KB or more; change sets not
-  taken yet are bounded by `Limits::max_change_bytes`), and at most 1.5 ms. Not reached, by the
+  fixes (36 million executions): nothing found. A review on 2026-12-04 planted ten faults in the
+  decoder and the import: three escaped the targets in 15 minutes each, and five the crate's tests,
+  because nothing looked at what a replica keeps within its limits or at what an import says waits.
+  It found, by reading, that what an import drops (a forked writer's operation) left operations
+  waiting past the limits and uncounted; checking the fix with random sessions of a forked writer
+  found that such a replica's own snapshot could be refused with its limits. Both were fixed that day
+  (CHANGELOG); the targets now hold every import to the limits and to its counts, a test holds each
+  check of the decoder at its edge (the crate's tests now fail with every planted fault), and the six
+  targets ran 30 minutes each on the fixed code (100 million executions): nothing found. Of the
+  inputs the byte targets kept (their corpora), imported or loaded in a release build: beyond the
+  95 KB of tables a replica makes at its first operation, at most 33 bytes held a byte of input
+  (inputs of 1 KB or more; change sets not taken yet are bounded by `Limits::max_change_bytes`),
+  and at most 1.5 ms. Not reached, by the
   fuzzer or by the crate's own tests: an undo's repair of the registers another undo left
   (`left_behind` in `src/registers.rs`).
 - **Where**: macOS (arm64) by its author, on rustc 1.88.0 (`rust-version`), 1.89.0 and 1.97.1, clippy
