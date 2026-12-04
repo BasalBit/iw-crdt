@@ -121,7 +121,7 @@ from its own documentation (links below the table).
 | Deleted text | kept | collected by default (`skip_gc` keeps it) | kept |
 | Other crates in its build (`cargo tree -e normal`, default features, as `compare/Cargo.lock` resolves them) | 0 | 33 | 106 |
 | `unsafe` in its own sources (blocks, functions, impls) | none: `#![forbid(unsafe_code)]` | 67 (`src/` of yrs) | 36 (loro-internal 23, loro-common 5, loro-thunderdome 4, loro-delta 3, loro-rle 1) |
-| Released on crates.io | no (0.1.0 not released) | yes, since 2020 (84 versions) | yes, since 2022 (51 versions) |
+| Released on crates.io | yes, since 2026 (1 version, 0.1.0) | yes, since 2020 (84 versions) | yes, since 2022 (51 versions) |
 | Licence | MIT | MIT | MIT |
 
 Sources (read for the versions named; counts of dependencies and of `unsafe` taken from the

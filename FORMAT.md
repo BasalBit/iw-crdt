@@ -14,8 +14,9 @@ without copying anything. **Version 2** (2026-11-26) added insertions that copy 
 (tags 10 and 11, "Copies"). This crate writes version 3 and reads all three: an input of version 1
 or 2 is read as written (it has no heads: the whole document is one section, in the order of the
 list), one of version 1 that holds tag 10 or 11 is refused, and one of version 1 or 2 that holds
-tag 12, 13 or 14 is refused. (Versions 1 to 3 were never released; the rule of registers below is
-the one this crate's 0.1.0 applies to all of them.)
+tag 12, 13 or 14 is refused. (Version 3 is the format of this crate's 0.1.0, its first release;
+versions 1 and 2 were never released. The rule of registers below is the one 0.1.0 applies to all
+three.)
 
 ## Conventions
 
@@ -34,7 +35,7 @@ the one this crate's 0.1.0 applies to all of them.)
 ## An update
 
 ```
-update   := magic "RTCU" | varint version (2) | u64le document id | varint flags (0)
+update   := magic "RTCU" | varint version (3) | u64le document id | varint flags (0)
             | strings | peers | varint operation count | operations
 snapshot := magic "RTCS" | the same fields as an update | u32le crc32 of every byte before it
 ```

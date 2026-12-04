@@ -5,8 +5,8 @@ document, formatting as marks with an expand rule per key, last-writer-wins fiel
 sections that move as themselves, undo of one's own changes, sync by version vectors and binary
 updates.
 
-No dependency, `#![forbid(unsafe_code)]`, MIT (`LICENSE`). Version 0.1.0, not released yet
-(`CHANGELOG.md`, "Status" below).
+No dependency, `#![forbid(unsafe_code)]`, MIT (`LICENSE`). Version 0.1.0, released on crates.io
+on 2026-12-04 (`CHANGELOG.md`, "Status" below).
 
 ## How it compares with Yrs and Loro
 
@@ -83,12 +83,20 @@ run's value. What the three can do beyond what is timed, from their own document
 | Earlier versions of a document | no | snapshots of a version, with garbage collection off | `checkout` of any version |
 | Wire format | its own | Yjs's | its own |
 | Other crates in its build; `unsafe` in its own sources | none; none | 33; yes | 106; yes |
-| Released on crates.io | no | since 2020 | since 2022 |
+| Released on crates.io | since 2026 (0.1.0) | since 2020 | since 2022 |
 
-## Using it before a release
+## Using it
 
-Nothing is on crates.io yet. Depend on the repository, pinned to a commit so that a build does not
-change under you (the format may still change before 1.0, "Format stability"):
+From crates.io:
+
+```toml
+[dependencies]
+iw-crdt = "0.1"
+```
+
+A minor release before 1.0 may change the format ("Format stability"), so `"0.1"` never takes a
+0.2 by itself. For a commit that is not released yet, depend on the repository, pinned to that
+commit so that a build does not change under you:
 
 ```toml
 [dependencies]
@@ -269,7 +277,8 @@ Each is tested (the crate's `tests/`, which need no other crate).
   mover saw a split undone or a join that the other had not seen, so one names two sections where
   the other names one), made at the same time, can leave those sections at two places: the later
   move wins each section it names, and a section only one of them names follows that one. Nothing
-  is lost or duplicated.
+  is lost or duplicated. A fix is being designed; because it changes what the operations of a move
+  mean, it will come with a new format version ("Format stability").
 - **Keys grow** by one component per move into the run of sections split from one moved section;
   a key has at most 64 components (a constant of the format), past which a move is refused
   (`LimitKind::KeyDepth`). Ordinary editing stays at one to five.
@@ -330,9 +339,12 @@ FORMAT.md, with a version number in every update and snapshot. 0.1.0 writes vers
   new tag or field does. The version says how every byte of the input is read, not only how it is
   laid out.
 - **Until 1.0.0** a minor release (0.1 to 0.2) may move to a new format version; its CHANGELOG
-  says what changed and which versions it still reads. Versions 1 to 3 were never released:
-  their meaning is the one 0.1.0 gives them (during development the meaning of a copy's marks
-  changed without a new number, which this rule forbids from the first release on).
+  says what changed and which versions it still reads.
+- **Version 3 is the format of 0.1.0**, the first release; versions 1 and 2 were never released.
+  What the three mean is what 0.1.0 does with them. Before the release their meaning changed
+  without a new number (the rule of registers, which 0.1.0 applies to all three; a copy's marks),
+  which this rule forbids from 0.1.0 on: a later release that reads version 3 reads it as 0.1.0
+  does.
 - **What 1.0.0 is to promise**: every 1.x reads what every earlier 1.x wrote, with the meaning
   that release gave it, and a document written by a 1.x can always be loaded by a later 1.x; a new
   format version in 1.x only adds what an older 1.x cannot express. A change that would make two
@@ -340,7 +352,7 @@ FORMAT.md, with a version number in every update and snapshot. 0.1.0 writes vers
 
 ## Status
 
-0.1.0, not released, not on crates.io (`publish = false`). Written and tested in 2026 as the
+0.1.0, released on crates.io on 2026-12-04, the first release. Written and tested in 2026 as the
 engine of a writing app's sync, alone and behind that app's editor; nothing in it is about the app.
 
 What was tested, and how:

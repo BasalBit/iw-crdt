@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.0, unreleased
+## 0.1.0, 2026-12-04
 
 The first version.
 
@@ -326,5 +326,14 @@ Made ready to be public (2026-12-04; nothing of the crate changed):
   checks of the editor's that failed, the hour of hostile input, the fuzzing and its review); "Not
   done" says the audit would be by someone outside. DESIGN.md, "Tests", names the fuzz targets and the
   tests that keep what they found. The package's description names sections.
+
+Released on crates.io (2026-12-04; nothing of the crate changed):
+
+- `publish = false` is gone from `Cargo.toml`. README, "Using it": `iw-crdt = "0.1"`, and a git
+  dependency pinned to a commit for one after the release. "Format stability" and FORMAT.md: version
+  3 is the format of 0.1.0, and from it on a change of meaning is a new version. README, "Limits":
+  two concurrent moves that name different sets of sections are to be fixed with a new format
+  version.
+- FORMAT.md: an update's grammar named version 2 where the crate writes 3.
 
 Known limits are in the README ("Limits").

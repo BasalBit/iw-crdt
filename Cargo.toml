@@ -1,7 +1,6 @@
 [package]
 name = "iw-crdt"
 description = "A collaborative rich-text CRDT: one sequence of characters and embedded objects, marks with an expand rule per key (Peritext), last-writer-wins fields and maps, sections that move as themselves, undo of one's own changes, sync by version vectors and binary updates, snapshots and sticky cursors."
-# 0.1.0 is not released yet (CHANGELOG.md).
 version = "0.1.0"
 edition = "2024"
 # Let chains (`if let .. && let ..`), which the code uses, are stable from 1.88 (edition 2024
@@ -16,8 +15,6 @@ categories = ["data-structures", "text-editors"]
 exclude = [".github/", "fuzz/", "compare/"]
 repository = "https://github.com/BasalBit/iw-crdt"
 homepage = "https://github.com/BasalBit/iw-crdt"
-# Not released yet: nothing is published until the first release is decided.
-publish = false
 
 # No dependency. How it works is DESIGN.md beside this file; the wire format is FORMAT.md.
 
