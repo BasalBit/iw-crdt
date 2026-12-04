@@ -175,9 +175,10 @@ Each is tested (the crate's `tests/`, which need no other crate).
    this crate makes has no effect (the same on every replica), and what a mark names beyond its own
    version has none either. The tests craft both at random, among honest edits. Of two operations of
    **one id** the second is refused where the first is integrated (`Error::Conflict`), an update
-   that holds both is refused whole (also where one of them would wait), and one that waited and
-   differs from what was integrated of its id meanwhile is dropped whole when it is ready; replicas
-   that hold one each and have not met the other's are told apart by `digest`.
+   that holds both is refused whole (also where one of them would wait), and one that differs from
+   what was integrated of its id meanwhile (it waited, or one that waited took its counters first in
+   the same import) is dropped whole when it is ready; replicas that hold one each and have not met
+   the other's are told apart by `digest`.
 2. **No interleaving** of two people typing at one place, forwards or backwards (YjsMod's rule for
    the order, tested against a naive implementation of it).
 3. **Formatting follows its rule and what its writers saw**, never peer ids: which concurrent text
@@ -201,6 +202,20 @@ Each is tested (the crate's `tests/`, which need no other crate).
    shows them again; an undo of a copy's own insertion (a move taken back) takes back that copy
    only, never what another replica made of it since. **An undo of a mark reaches the copies of
    what it covers** whose writers had it (a move made after the mark), and its redo too.
+5. **Bytes that cannot be read, another document's update, or a limit change nothing** (each input
+   is checked whole before any of it is applied), and an aborted transaction never was. Operations
+   whose causes have not arrived wait, bounded (`Limits`; `Imported::pending` counts those of an
+   import), are integrated as soon as those are there (an import brought them, or this replica made
+   them), kept by a snapshot, and are never part of what is exported. What needs an operation an
+   import drops (guarantee 1) waits as if that operation had never come, within the limits; beyond
+   them, and under `ImportPolicy::RejectIfPending`, it is not kept, and an update that holds it
+   brings it again. No input makes the decoder or the import panic, or a replica hold memory out of
+   proportion to it: at most about 50 bytes a byte of it in the worst shapes known (every other character
+   of a text turned off, an operation each of twenty thousand peers, marks over staircases of a run),
+   and for a move of many sections about 400 to 650 bytes a section it names (its place register, its key,
+   its position; a section is named in two bytes or more, so up to about 300 bytes a byte of such a move),
+   beside about a megabyte whatever the input. A move's prefix is kept once, whatever the number of its
+   sections. What a replica took it can load again, with the limits it had.
 6. **A section moves as itself** (`move_sections`): every element is in exactly one section and
    every section is shown once, so a move duplicates and loses nothing, also when several people
    move overlapping sets of sections at once (one place each, the later move's; a move's sections
@@ -213,17 +228,6 @@ Each is tested (the crate's `tests/`, which need no other crate).
    the section it was cut from (the later part of it, when the text before it was split again
    since), wherever that is, unless another's move of it stands. No cycle can arise: a section's place never refers to
    where another is shown.
-5. **Bytes that cannot be read, another document's update, or a limit change nothing** (each input
-   is checked whole before any of it is applied), and an aborted transaction never was. Operations
-   whose causes have not arrived wait, bounded, are integrated as soon as those are there (an import
-   brought them, or this replica made them), kept by a snapshot, and are never part of what is
-   exported. No input makes the decoder or the import panic, or a replica hold memory out of
-   proportion to it: at most about 50 bytes a byte of it in the worst shapes known (every other character
-   of a text turned off, an operation each of twenty thousand peers, marks over staircases of a run),
-   and for a move of many sections about 400 to 650 bytes a section it names (its place register, its key,
-   its position; a section is named in two bytes or more, so up to about 300 bytes a byte of such a move),
-   beside about a megabyte whatever the input. A move's prefix is kept once, whatever the number of its
-   sections. What a replica took it can load again, with the limits it had.
 
 ## Limits
 

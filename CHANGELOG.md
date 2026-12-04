@@ -265,4 +265,24 @@ Added (2026-12-04; nothing of the crate changed):
   after each, and prints the tables the README's "How it compares with Yrs and Loro" takes its
   numbers from.
 
+Fixed (2026-12-04; the format is unchanged, and so is every document shown):
+
+- **What an import drops leaves waiting only what the limits allow, and is counted.** An operation an
+  import drops (it differs from what was integrated of its id meanwhile: one of a forked writer that
+  waited, woken by the same input, took its counters first) left the operations of the input that need
+  its counters waiting without the plan of what may wait, and `Imported::pending` said that none
+  waited: a replica that allowed two waiting operations held ten after one import, a crafted input
+  could add as many again at each import, and an import with `ImportPolicy::RejectIfPending` left
+  operations waiting. They wait as if the dropped operation had never come, counted in
+  `Imported::pending`, unless the replica would then hold more than its limits allow, or the policy is
+  `RejectIfPending`: then they are not kept, nor what waits for their own counters in turn (an update
+  that holds them brings them again). Only an input with two operations of one id reaches it.
+- **An operation that waits and goes further than one of the same first id that an update brings**
+  is counted as waiting by the plan of an import: it was counted as gone, and stayed waiting for the
+  rest of its counters, so one more operation (and its bytes) could wait than the limits allow. Of two
+  such operations the plan also weighs the one that is kept, the longer.
+- Tests hold each check of the decoder at its edge (a count of operations past what the bytes can
+  hold, a varint with bits past 64, a key one byte past `max_key_bytes`, a copy of its own insertion's
+  counters, a range past 2^53): removing any one of them made no test fail.
+
 Known limits are in the README ("Limits").

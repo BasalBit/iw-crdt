@@ -313,7 +313,11 @@ fn what_an_input_drops_a_later_operation_of_it_waits_for() {
         "\"yz\" is dropped"
     );
     assert_eq!(x.version().get(PeerId::new(3).unwrap()), 0, "\"q\" waits");
-    assert_eq!((imported.integrated, x.pending().ops), (2, 1));
+    assert_eq!(
+        (imported.integrated, imported.pending, x.pending().ops),
+        (2, 1, 1),
+        "\"q\" waits, and is counted"
+    );
     // The same without "yz": the same replica.
     let mut without = Raw::new(&[2, 3]);
     without.text(2, 0, 1, "a");

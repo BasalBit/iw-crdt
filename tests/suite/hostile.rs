@@ -393,6 +393,277 @@ fn what_waits_is_bounded_and_not_exported() {
     d.check_invariants().unwrap();
 }
 
+fn limited(max_pending_ops: usize, peer: u64, snapshot: &[u8]) -> Doc {
+    let opts = DocOptions {
+        limits: iw_crdt::Limits {
+            max_pending_ops,
+            ..Default::default()
+        },
+        ..DocOptions::default()
+    };
+    Doc::from_snapshot(PeerId::new(peer).unwrap(), opts, snapshot).unwrap()
+}
+
+fn typed(d: &mut Doc, at: usize, s: &str) {
+    d.transact().insert(at, s, InsertMarks::Exact(&[])).unwrap();
+    d.close_group();
+}
+
+/// An operation an import drops (one that differs from what was integrated of its id meanwhile:
+/// here an operation of a forked writer that waited and was woken by the same input) leaves the
+/// operations of the input that need its counters waiting, as if it had never come: they are
+/// counted in `Imported::pending`, and kept only within the limits and never under
+/// `RejectIfPending` (otherwise an update that holds them brings them again). They waited
+/// outside the limits and uncounted: a replica that allowed two waiting operations held ten, its
+/// import saying that none waited, and a server's import that refuses anything that would wait
+/// left ten waiting.
+#[test]
+fn what_a_dropped_operation_leaves_waiting_is_counted_and_bounded() {
+    // Peer 10 writes "hello", then goes on from it twice (two writers with one id): "www" after
+    // peer 2's "Q", and "XXXXXXXXXX" after "he". Peer 11 types ten characters after the Xs, each
+    // an operation of its own, each needing the last X (10@14).
+    let mut base = new_doc(10);
+    typed(&mut base, 0, "hello");
+    let (s0, v0) = (base.snapshot(), base.version());
+    let mut q = limited(100, 2, &s0);
+    typed(&mut q, 5, "Q");
+    let uq = q.export_since(&v0);
+    let mut w = limited(100, 10, &s0);
+    w.import(&uq).unwrap();
+    let vw = w.version();
+    typed(&mut w, 6, "www");
+    let uw = w.export_since(&vw); // 10@5..8, after 2@0: it waits where "Q" has not come
+    let mut x = limited(100, 10, &s0);
+    typed(&mut x, 2, "XXXXXXXXXX");
+    let ux = x.export_since(&v0); // 10@5..15
+    let mut y = limited(100, 11, &s0);
+    y.import(&ux).unwrap();
+    let vy = y.version();
+    for _ in 0..10 {
+        typed(&mut y, 12, "y");
+    }
+    let uy = y.export_since(&vy);
+    assert_eq!(
+        iw_crdt::update_info(&uy, &Default::default())
+            .unwrap()
+            .operations,
+        10
+    );
+    // One update of "Q", the Xs and the ys, in that order, as a replica that took them so
+    // exports it.
+    let mut all = limited(100, 30, &s0);
+    for u in [&uq, &ux, &uy] {
+        all.import(u).unwrap();
+    }
+    let one = all.export_since(&v0);
+
+    let victim = |max: usize, peer: u64| {
+        let mut d = limited(max, peer, &s0);
+        assert_eq!(d.import(&uw).unwrap().pending, 1);
+        d
+    };
+    // Within the limits: the ys wait, as they do where the X never came, and are counted.
+    for (i, how) in ["batch", "batch, the ys first", "one update"]
+        .into_iter()
+        .enumerate()
+    {
+        let mut d = victim(100, 20 + i as u64);
+        let imported = match i {
+            0 => d.import_batch(&[&uq, &ux, &uy]),
+            1 => d.import_batch(&[&uy, &uq, &ux]),
+            _ => d.import(&one),
+        }
+        .unwrap();
+        d.check_invariants().unwrap();
+        assert_eq!((imported.pending, d.pending().ops), (10, 10), "{how}");
+        let mut without = victim(100, 20 + i as u64);
+        without.import_batch(&[&uq, &uy]).unwrap();
+        assert_eq!(
+            (d.text(), d.digest(), d.version(), d.pending()),
+            (
+                without.text(),
+                without.digest(),
+                without.version(),
+                without.pending()
+            ),
+            "{how}"
+        );
+        assert_eq!(d.text(), "helloQwww");
+    }
+    // Two may wait: the ys are not kept, and nothing of the input waits.
+    for (i, how) in ["batch", "batch, the ys first", "one update"]
+        .into_iter()
+        .enumerate()
+    {
+        let mut d = victim(2, 40 + i as u64);
+        let imported = match i {
+            0 => d.import_batch(&[&uq, &ux, &uy]),
+            1 => d.import_batch(&[&uy, &uq, &ux]),
+            _ => d.import(&one),
+        }
+        .unwrap();
+        d.check_invariants().unwrap();
+        assert_eq!((imported.pending, d.pending().ops), (0, 0), "{how}");
+        assert_eq!(d.text(), "helloQwww", "{how}");
+        // They come again with an update that holds them, within the limits.
+        assert_eq!(
+            d.import(&uy),
+            Err(Error::Limit(LimitKind::PendingOps)),
+            "{how}"
+        );
+    }
+    // As a server takes an update: nothing of it waits.
+    let mut d = victim(100, 50);
+    let imported = d
+        .import_with(&one, iw_crdt::ImportPolicy::RejectIfPending)
+        .unwrap();
+    d.check_invariants().unwrap();
+    assert_eq!((imported.pending, d.pending().ops), (0, 0));
+    assert_eq!(d.text(), "helloQwww");
+}
+
+/// An operation that waits and is longer than one of the same first id that an update brings
+/// stays waiting for the rest of its counters when that one is integrated: the plan of what
+/// waits counted it as gone, so one more could wait than the limits allow.
+#[test]
+fn what_waits_beyond_an_operation_of_its_first_id_is_counted() {
+    let opts = |max_pending_ops| DocOptions {
+        limits: iw_crdt::Limits {
+            max_pending_ops,
+            ..Default::default()
+        },
+        ..DocOptions::default()
+    };
+    let mut hello = Raw::new();
+    hello.text((1, 0), 1, None, None, "hello");
+    let mut longer = Raw::new();
+    longer.text((1, 5), 6, Some((1, 4)), Some((3, 0)), "vwxyz"); // 1@5..10, waits for 3@0
+    let mut update = Raw::new();
+    update.text((1, 5), 6, Some((1, 4)), None, "ab"); // 1@5..7, ready
+    update.text((4, 0), 1, Some((2, 0)), None, "j"); // waits for 2@0
+    for (max, ok) in [(1, false), (2, true)] {
+        let mut d = Doc::new(PeerId::new(9).unwrap(), DocId::new(5), opts(max));
+        d.import(&hello.raw()).unwrap();
+        assert_eq!(d.import(&longer.raw()).unwrap().pending, 1);
+        let before = (d.text(), d.version(), d.pending());
+        let r = d.import(&update.raw());
+        d.check_invariants().unwrap();
+        if ok {
+            assert_eq!(r.unwrap().pending, 1);
+            assert_eq!((d.text().as_str(), d.pending().ops), ("helloab", 2));
+            // When what it waits for comes, it differs from what was integrated of its id, and
+            // is dropped.
+            let mut three = Raw::new();
+            three.text((3, 0), 1, None, None, "t");
+            d.import(&three.raw()).unwrap();
+            d.check_invariants().unwrap();
+            assert_eq!(d.pending().ops, 1);
+            assert_eq!(d.version().get(PeerId::new(1).unwrap()), 7);
+        } else {
+            assert_eq!(r, Err(Error::Limit(LimitKind::PendingOps)));
+            assert_eq!((d.text(), d.version(), d.pending()), before);
+        }
+    }
+}
+
+/// An update put together by hand, version 3: `ops` are its operations, written after a table
+/// of no strings and the peers `peers`.
+fn update_v3(peers: &[u64], count: &[u8], ops: &[u8]) -> Vec<u8> {
+    let mut out = b"RTCU".to_vec();
+    Raw::vi(3, &mut out);
+    out.extend_from_slice(&5u64.to_le_bytes());
+    Raw::vi(0, &mut out); // flags
+    Raw::vi(0, &mut out); // strings
+    Raw::vi(peers.len() as u64, &mut out);
+    for p in peers {
+        Raw::vi(*p, &mut out);
+    }
+    out.extend_from_slice(count);
+    out.extend_from_slice(ops);
+    out
+}
+
+/// Each check of the decoder refuses what it is there for, at its edge: a count of operations
+/// past what the bytes can hold (nothing is reserved for it), a varint with bits past 64 (they
+/// would be lost), a key one byte past the limit, a copy of its own insertion's counters, a range
+/// past 2^53.
+#[test]
+fn each_check_of_the_decoder_refuses_at_its_edge() {
+    let mut d = new_doc(9);
+    // A count of 2^40 operations, and nothing after it.
+    let mut count = Vec::new();
+    Raw::vi(1 << 40, &mut count);
+    assert!(matches!(
+        d.import(&update_v3(&[], &count, &[])),
+        Err(Error::Decode(_))
+    ));
+    // A varint of ten bytes whose last one has a bit past 64: zero, were the bit lost.
+    let past = [0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x02];
+    assert!(matches!(
+        d.import(&update_v3(&[], &past, &[])),
+        Err(Error::Decode(_))
+    ));
+    assert!(d.import(&update_v3(&[], &[0], &[])).is_ok());
+    assert!(VersionVector::decode(&past).is_err());
+    let mut cursor = vec![0, 1];
+    cursor.extend_from_slice(&past);
+    cursor.push(5);
+    assert!(iw_crdt::Cursor::decode(&cursor).is_err());
+    // The largest a varint holds is read.
+    let mut most = vec![0, 1];
+    Raw::vi(u64::MAX, &mut most);
+    assert_eq!(most.len(), 12);
+    assert!(iw_crdt::Cursor::decode(&most).is_err(), "an id past 2^53");
+    // Keys: eight bytes may be, nine may not.
+    let opts = DocOptions {
+        limits: iw_crdt::Limits {
+            max_key_bytes: 8,
+            ..Default::default()
+        },
+        ..DocOptions::default()
+    };
+    for (key, ok) in [("eightbyt", true), ("ninebytes", false)] {
+        let mut k = Doc::new(PeerId::new(9).unwrap(), DocId::new(5), opts.clone());
+        let mut r = Raw::new();
+        r.text((1, 0), 1, None, None, "ab");
+        r.mark((2, 0), 2, key, ((1, 0), 2));
+        let got = k.import(&r.raw());
+        if ok {
+            assert_eq!(got.unwrap().integrated, 2);
+        } else {
+            assert_eq!(got, Err(Error::Limit(LimitKind::KeyBytes)));
+            assert_eq!(k.len(), 0);
+        }
+    }
+    // An insertion of peer 1 at counter 5 with copies (tag 10) of 1@4 (its past), and of 1@5
+    // (its own first counter).
+    for (of, ok) in [(4, true), (5, false)] {
+        let mut op = vec![10];
+        for v in [0, 5, 6, 0, 0, 0, 0, 0] {
+            Raw::vi(v, &mut op); // peer, counter, Lamport, left, right, rv, vv, marks
+        }
+        for v in [1, 0, 1, 0, of] {
+            Raw::vi(v, &mut op); // one run: at, len, peer, counter
+        }
+        Raw::vi(1, &mut op);
+        op.push(b'a');
+        let got = new_doc(9).import(&update_v3(&[1], &[1], &op));
+        if ok {
+            assert_eq!(got.unwrap().pending, 1);
+        } else {
+            assert!(matches!(got, Err(Error::Decode(_))), "{got:?}");
+        }
+    }
+    // A deletion of a range that ends at 2^53, and of ranges past it.
+    let max = (1u64 << 53) - 1;
+    for (c, len, ok) in [(max, 1, true), (max, 2, false), (1 << 63, 1 << 63, false)] {
+        let mut r = Raw::new();
+        r.delete((2, 0), 1, &[((1, c), len)]);
+        let got = new_doc(9).import(&r.raw());
+        assert_eq!(got.is_ok(), ok, "{c} + {len}: {got:?}");
+    }
+}
+
 /// Mutations of real updates and snapshots, and random bytes: no panic, no
 /// document broken, and what is refused changes nothing.
 #[test]

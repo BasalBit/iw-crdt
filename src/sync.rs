@@ -363,7 +363,11 @@ impl Doc {
         // by one of them, may take counters of a later one: `run_ready` compares that one).
         if self.all_ready_in_order(&new) {
             check_input(new.iter())?;
-            out.integrated = self.run_ready(new);
+            let mut left = Left::default();
+            out.integrated = self.run_ready(new, &mut left);
+            if !left.dropped.is_empty() {
+                out.pending = self.after_drops(left, policy);
+            }
             self.settle();
             return Ok(out);
         }
@@ -383,9 +387,46 @@ impl Doc {
         {
             return Err(Error::WouldWait { missing });
         }
-        out.integrated = self.run(new);
+        let mut left = Left::default();
+        out.integrated = self.run(new, &mut left);
+        if !left.dropped.is_empty() {
+            out.pending = self.after_drops(left, policy);
+        }
         self.settle();
         Ok(out)
+    }
+
+    /// After a run that dropped operations (`left.dropped`): what waits for the counters they
+    /// would have given (an operation of the input that needs them, or one that waited before
+    /// and that this input was to make ready) waits as if they had never come, unless the
+    /// replica would then hold more waiting operations or bytes than its limits allow, or the
+    /// policy leaves nothing of an input waiting: then it is not kept, nor what waits for its
+    /// own counters in turn (an update that holds it brings it again, and it waits there within
+    /// the limits). What is left is what the plan allowed: every operation the plan made ready
+    /// and the run did not is dropped, or waits for counters of one that is dropped or not
+    /// kept. Returns how many operations of the input wait.
+    fn after_drops(&mut self, left: Left, policy: ImportPolicy) -> usize {
+        let limits = &self.opts.limits;
+        if policy == ImportPolicy::RejectIfPending
+            || self.pending.len() > limits.max_pending_ops
+            || self.pending.bytes > limits.max_pending_bytes
+        {
+            let mut lost = left.dropped;
+            while let Some((p, end)) = lost.pop() {
+                let have = self.vv_of(p);
+                let keys: Vec<Key> = self.pending.waiting_for(p, have, end).collect();
+                for k in keys {
+                    if let Some(op) = self.pending.remove(&k) {
+                        lost.push((op.id.peer, op.end()));
+                    }
+                }
+            }
+        }
+        let mut waiting = left.waiting;
+        waiting.sort_unstable();
+        waiting.dedup();
+        waiting.retain(|k| self.pending.ops.contains_key(k));
+        waiting.len()
     }
 
     /// Whether every operation of `new` can be integrated as it comes.
@@ -440,9 +481,16 @@ impl Doc {
                     let p = op.id.peer;
                     let from = get(&vv, p);
                     let to = from.max(op.end());
-                    cand.remove(&k);
-                    if self.pending.ops.contains_key(&k) {
-                        done.insert(k);
+                    let of_input = cand.remove(&k).is_some();
+                    match self.pending.ops.get(&k) {
+                        Some(w) if w.op.end() <= to => {
+                            done.insert(k);
+                        }
+                        // One that waited with the same first id and goes further than the
+                        // operation of the update is not forgotten (`forget_known`): it goes on
+                        // waiting, or is made ready, as any other that waits.
+                        Some(_) if of_input => work.push_back(k),
+                        _ => {}
                     }
                     vv.insert(p, to);
                     let keys: Vec<Key> = waits.range((p, 0)..(p, to)).map(|(k, _)| *k).collect();
@@ -458,7 +506,15 @@ impl Doc {
             .iter()
             .filter(|(k, _)| !self.pending.ops.contains_key(k))
             .count();
-        let bytes: usize = cand.values().map(|op| op.weight()).sum();
+        // What each key holds then: of an operation that waits already and one of the update
+        // with its first id, the longer one (`Pending::add`; the one that waited, of two as long).
+        let bytes: usize = cand
+            .iter()
+            .map(|(k, op)| match self.pending.ops.get(k) {
+                Some(w) if w.op.len >= op.len => w.op.weight(),
+                _ => op.weight(),
+            })
+            .sum();
         if policy == ImportPolicy::KeepPending && !cand.is_empty() {
             let limits = &self.opts.limits;
             if self.pending.len() - done.len() + more > limits.max_pending_ops {
@@ -499,7 +555,7 @@ impl Doc {
 
     /// Integrates what waited for an id of `peer` and is ready now, and what that
     /// makes ready. Returns how many.
-    fn wake(&mut self, peer: PeerId) -> usize {
+    fn wake(&mut self, peer: PeerId, left: &mut Left) -> usize {
         if self.pending.len() == 0 {
             return 0;
         }
@@ -521,6 +577,7 @@ impl Doc {
                             // integrated meanwhile is dropped whole: taking its other
                             // part would make a text of two writers.
                             if self.check_known(&op).is_err() {
+                                left.dropped.push((op.id.peer, op.end()));
                                 continue;
                             }
                             peers.push_back(op.id.peer);
@@ -543,19 +600,24 @@ impl Doc {
             return;
         }
         self.begin_changes(Origin::Remote);
-        if self.wake(self.peer) > 0 {
+        // (What waits for one it drops waited before, and is counted: nothing more waits.)
+        if self.wake(self.peer, &mut Left::default()) > 0 {
             self.settle();
         }
         self.end_changes();
     }
 
     /// Integrates what is ready of `new` and of what waited, to a fixpoint,
-    /// and keeps the rest waiting. Returns how many were integrated.
-    fn run(&mut self, new: Vec<Op>) -> usize {
+    /// and keeps the rest waiting (noted in `left`, with what is dropped). Returns how many
+    /// were integrated.
+    fn run(&mut self, new: Vec<Op>, left: &mut Left) -> usize {
         let mut integrated = 0;
         for op in new {
             match self.first_missing_of(&op) {
-                Some(id) => self.pending.add(op, id),
+                Some(id) => {
+                    left.waiting.push((op.id.peer, op.id.counter));
+                    self.pending.add(op, id);
+                }
                 None => {
                     // An operation of its own id may have been integrated since the input was
                     // checked: one of this input that it waited for in the plan (a snapshot's
@@ -564,11 +626,12 @@ impl Doc {
                     // It is compared as `wake` compares, and dropped whole when it differs:
                     // integrated, it would take counters another operation has.
                     if op.id.counter < self.vv_of(op.id.peer) && self.check_known(&op).is_err() {
+                        left.dropped.push((op.id.peer, op.end()));
                         continue;
                     }
                     let p = op.id.peer;
                     self.integrate_ready(op);
-                    integrated += 1 + self.wake(p);
+                    integrated += 1 + self.wake(p, left);
                 }
             }
         }
@@ -581,20 +644,31 @@ impl Doc {
     /// of the input, which takes the version of its peer to its end, or one it woke) only makes
     /// more ready. One is dropped as `run` drops it, and leaves its counters past what was
     /// integrated of its id missing, which a later one may need: the rest go through `run`.
-    fn run_ready(&mut self, new: Vec<Op>) -> usize {
+    fn run_ready(&mut self, new: Vec<Op>, left: &mut Left) -> usize {
         let mut integrated = 0;
         let mut ops = new.into_iter();
         while let Some(op) = ops.next() {
             let p = op.id.peer;
             let have = self.vv_of(p);
             if op.id.counter < have && self.check_known(&op).is_err() {
-                return integrated + self.run(ops.collect());
+                left.dropped.push((p, op.end()));
+                return integrated + self.run(ops.collect(), left);
             }
             self.integrate_ready_over(op, have);
-            integrated += 1 + self.wake(p);
+            integrated += 1 + self.wake(p, left);
         }
         integrated
     }
+}
+
+/// What a run of an import leaves to be settled ([`Doc::after_drops`]): the operations it
+/// dropped, each by its peer and the counter after its last (those it would have given past
+/// what is integrated of its peer are missing), and the keys of the input's operations it
+/// left waiting.
+#[derive(Default)]
+struct Left {
+    dropped: Vec<(PeerId, u64)>,
+    waiting: Vec<Key>,
 }
 
 /// Refuses an input (an update, or the updates of one batch) that integrates two operations
