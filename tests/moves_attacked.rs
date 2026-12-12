@@ -870,7 +870,7 @@ fn a_document_of_version_2_with_copies_read_then_moved() {
     assert_eq!(d.text(), "hello worldhel");
     // The same bytes said to be version 2 (nothing in them is version 3's), with a checksum.
     let mut s = d.snapshot();
-    assert_eq!(&s[..5], b"RTCS\x03");
+    assert_eq!(&s[..5], b"RTCS\x04");
     s[4] = 2;
     let n = s.len();
     let crc = crc32(&s[..n - 4]);

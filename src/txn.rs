@@ -81,13 +81,50 @@ impl Doc {
         }
     }
 
+    /// Where the transaction under way stands: what it made so far, and this peer's counter.
+    pub(crate) fn txn_mark(&self) -> (usize, u64) {
+        (
+            self.txn.as_ref().map_or(0, |t| t.made.len()),
+            self.vv[self.me as usize],
+        )
+    }
+
+    /// Takes back what the transaction under way made since `mark` (an edit that fails after it
+    /// wrote, as a move whose pins were written: it changes nothing).
+    pub(crate) fn take_back_to(&mut self, mark: (usize, u64)) {
+        let Some(t) = &mut self.txn else {
+            return;
+        };
+        let tail = t.made.split_off(mark.0.min(t.made.len()));
+        let was = self.recording;
+        self.recording = false;
+        self.take_back_made(tail);
+        self.open_group_back(mark.1);
+        self.settle_sections();
+        self.recording = was;
+    }
+
     /// Takes back everything a transaction made, last first. Nothing of it was
     /// exported: a transaction borrows the document.
     fn take_back(&mut self, t: Txn) {
         let was = self.recording;
         self.recording = false;
+        self.take_back_made(t.made);
+        self.open_group_back(t.counter);
+        // The sections where their keys now sort.
+        self.settle_sections();
+        if !t.redo.is_empty() {
+            self.undo.redo = t.redo;
+        }
+        self.max_lamport = t.lamport;
+        self.change_cost = t.change_cost;
+        self.recording = was;
+    }
+
+    /// Takes back what was made, last first.
+    fn take_back_made(&mut self, made: Vec<Made>) {
         let me = self.me;
-        for m in t.made.into_iter().rev() {
+        for m in made.into_iter().rev() {
             match m {
                 Made::Inserted { rec } => {
                     let op = self.log.get(rec);
@@ -132,17 +169,26 @@ impl Doc {
                     let op = self.log.get(rec);
                     let first = op.id.counter;
                     let targets = match &op.body {
-                        Body::Delete { targets } => Some(targets.clone()),
+                        Body::Delete { targets, .. } => Some(targets.clone()),
                         _ => None,
                     };
                     let is_mark = matches!(op.body, Body::Mark { .. });
                     let moved = matches!(op.body, Body::Move { .. });
+                    if targets.is_some() {
+                        self.unnote_repeats(rec);
+                        if self.sections.head_dels.last() == Some(&rec) {
+                            self.sections.head_dels.pop();
+                        }
+                    }
                     if let Some(t) = targets {
                         self.note_deletion(&t, false);
                         self.settle_deletions();
                     }
                     if is_mark {
                         self.remove_last_mark(first);
+                    }
+                    if moved && self.sections.moved.contains(&rec) {
+                        self.unnote_links(rec);
                     }
                     if moved && self.sections.moved.remove(&rec) {
                         // (Its choices went with the writes taken back before it.)
@@ -157,15 +203,6 @@ impl Doc {
                 }
             }
         }
-        self.open_group_back(t.counter);
-        // The sections where their keys now sort.
-        self.settle_sections();
-        if !t.redo.is_empty() {
-            self.undo.redo = t.redo;
-        }
-        self.max_lamport = t.lamport;
-        self.change_cost = t.change_cost;
-        self.recording = was;
     }
 
     /// Removes this peer's elements `from .. to` (which nothing names any more)
@@ -469,6 +506,17 @@ impl Transaction<'_> {
         }
         self.ops += (!regs.is_empty()) as usize;
         self.doc.local_regs(regs);
+        Ok(())
+    }
+
+    /// Writes a field of an embedded object as a choice that yields: it does not show while a
+    /// write of that field that this replica has not integrated now stands, unless that write
+    /// yields too (FORMAT.md, "Registers"). For a value that must not win over a concurrent clear.
+    pub fn set_field_yielding(&mut self, embed: Id, key: &str, value: Value) -> Result<(), Error> {
+        self.doc.check_value(&value)?;
+        let reg = self.doc.field_key(embed, key)?;
+        self.ops += 1;
+        self.doc.local_regs_as(vec![(reg, value)], true);
         Ok(())
     }
 

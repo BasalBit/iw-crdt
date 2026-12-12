@@ -19,7 +19,7 @@
 //! offset in its section (`LPos`).
 
 use std::cmp::Ordering;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use crate::changes::Change;
 use crate::doc::Doc;
@@ -181,6 +181,148 @@ pub(crate) struct Sections {
     /// The moves whose positions exist (log indices): their choices are writes of their heads'
     /// place registers.
     pub moved: HashSet<u32>,
+    /// FORMAT 4, links: for each head, the linked choices (positions of moves with effect) that
+    /// name it.
+    pub links_of: HashMap<HeadRef, Vec<Id>>,
+    /// FORMAT 4: the heads that follow now (a link in force), as the last settle computed them.
+    pub follows: HashMap<HeadRef, Follow>,
+    /// FORMAT 4: for each target, the heads that follow it now.
+    pub followed_by: HashMap<HeadRef, HashSet<HeadRef>>,
+    /// FORMAT 4 (fourth revision): the walk forest, the sections the followers' target walks read,
+    /// each once however many walks read it (`WalkNode`).
+    pub walk: HashMap<HeadRef, WalkNode>,
+    /// FORMAT 4 (fourth revision): the sections of the walk forest cut from text, by the section that
+    /// holds their `left` (as noted): a head made in that section may give them another. FORMAT 4
+    /// (fifth revision): in each section by the element their `left` names (`ByLeft`), so that a
+    /// head made there reads what it takes and no more.
+    pub walk_kids: HashMap<Option<HeadRef>, ByLeft>,
+    /// FORMAT 4 (fourth revision): the followers by the section their walk starts at (the one that
+    /// holds their own `left`). FORMAT 4 (fifth revision): by the element their `left` names, and
+    /// always the section that holds it now (a head made moves the ones it takes at once).
+    pub walk_starts: HashMap<Option<HeadRef>, ByLeft>,
+    /// FORMAT 4 (fourth revision): the followers whose walk may have changed (a head made or taken
+    /// back): walked again at the next settle, and placed again only when their target changed.
+    pub walk_dirty: HashSet<HeadRef>,
+    /// FORMAT 4 (fourth revision): of those, the ones whose target the head made may have changed
+    /// (a head made in a section of their walk at or under the target: `walk_cut`); the others keep
+    /// their target and only have their walk noted again.
+    pub walk_retarget: HashSet<HeadRef>,
+    /// FORMAT 4 (fourth revision): every one of them is walked again for its target (a second head
+    /// was made before they were: the first one's cut left sections out of the forest, which the
+    /// second one's cut cannot find).
+    pub walk_all_retarget: bool,
+    /// FORMAT 4 (fifth revision): the groups of followers (by the element their `left` names) a head
+    /// made has moved since the last settle: every follower of such a group is in `walk_dirty`, and
+    /// is not read again when another head takes the group before the settle.
+    pub walk_moved: HashSet<(u32, u64)>,
+    /// The settles since the start (each that walked followers again
+    /// counts): a map of followers whose `marked` is this one has every follower in `walk_dirty`.
+    pub walk_epoch: u64,
+    /// FORMAT 4: while reading without the open group, its counters (this replica's own): its
+    /// links and releases count as off.
+    pub reading_off: Vec<(u64, u64)>,
+    /// FORMAT 4: for each deletion a deletion again (tag 17) names as the root it repeats, the
+    /// deletions again of its own writer that name it (log indices, in counter order).
+    pub repeated_by: HashMap<Id, Vec<u32>>,
+    /// FORMAT 4 (third revision): for each cause a link names, the heads of those links (with
+    /// how many links of each name it): a new deletion again of that cause places them again.
+    pub heads_by_cause: HashMap<Id, HashMap<HeadRef, u32>>,
+    /// FORMAT 4 (third revision): the same, the other way: for each linked head, the causes its
+    /// links name (with how many links name each), so whether any link of it can hold is asked
+    /// once a cause and not once a link.
+    pub causes_by_head: HashMap<HeadRef, HashMap<Id, u32>>,
+    /// FORMAT 4: the causes whose chain of deletions again changed since the last settle.
+    pub dirty_causes: Vec<Id>,
+    /// FORMAT 4: the heads that have linked choices (the keys of `links_of`), in order of ids, so
+    /// that a deletion noted finds the linked heads it names by a range of ids.
+    pub linked_heads: BTreeSet<HeadRef>,
+    /// FORMAT 4: every head, in order of ids (which deletions name a head).
+    pub all_heads: BTreeSet<HeadRef>,
+    /// FORMAT 4: the log indices of the deletions that name a head, in the log's order: a writer
+    /// finds the deletions that hide a head among these only.
+    pub head_dels: Vec<u32>,
+    /// FORMAT 4: for each linked choice a move names as released, those moves (log indices,
+    /// with effect).
+    pub released_of: HashMap<Id, Vec<u32>>,
+}
+
+
+/// FORMAT 4: a head that follows: the link in force, and what its key is made from.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Follow {
+    /// The linked choice in force.
+    pub choice: Id,
+    /// The head named before it in that choice's move.
+    pub pred: HeadRef,
+    /// The section whose key's positions the head's key takes.
+    pub target: HeadRef,
+    /// The stamp of the choice's move.
+    pub stamp: crate::id::Stamp,
+    /// The section its walk starts at (the one that holds its `left`), as computed.
+    pub start: Option<HeadRef>,
+}
+
+/// FORMAT 4 (fourth revision): a section of the walk forest. A target walk goes from a section to
+/// the one that holds its `left` (`up`) while it was cut from text; `up` is that section when the
+/// section was cut from text and that section is before it in the list (always, but for a document
+/// that is not what it must be), and `None` ends every walk there. Every section is in the forest
+/// once, whatever the number of walks that read it, with its depth and a jump pointer (an ancestor:
+/// Myers's skew-binary pointers, so any ancestor, and the oldest `Head` on the way to it, is found in
+/// a logarithmic number of steps) and the oldest stamp of the heads from it up to the jump, the jump
+/// left out (`None` for a head without a stamp, older than every stamp; a root covers nothing).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct WalkNode {
+    pub up: Option<HeadRef>,
+    /// The section that held its `left` when it was noted, and whether it is noted under it in
+    /// `walk_kids` (a section cut from text).
+    pub left: Option<HeadRef>,
+    pub cut: bool,
+    pub depth: u32,
+    pub jump: HeadRef,
+    pub jmin: Option<crate::id::Stamp>,
+}
+
+/// FORMAT 4 (fifth revision): heads noted under one section (nodes of the walk forest, or followers
+/// whose walk starts there), by the element their `Head`'s `left` names: (peer index, counter), and
+/// `NO_LEFT` for none (the start of the list: never taken by a head made). A head made in the section
+/// takes those whose element its own section holds now, found by the elements it took (a range of
+/// this map for each piece it took) or by these elements (each asked which section holds it),
+/// whichever are fewer: a head made costs what it takes, not what the section holds.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct ByLeft {
+    pub by: std::collections::BTreeMap<(u32, u64), HashSet<HeadRef>>,
+    /// The `walk_epoch` in which every follower of this map was given to be
+    /// walked again (0: none).
+    pub marked: u64,
+}
+
+/// The element key of a head whose `Head` names no `left`.
+pub(crate) const NO_LEFT: (u32, u64) = (u32::MAX, u64::MAX);
+
+impl ByLeft {
+    pub(crate) fn insert(&mut self, e: (u32, u64), h: HeadRef) {
+        self.by.entry(e).or_default().insert(h);
+    }
+
+    /// Removes `h` noted under element `e`; whether it was there.
+    pub(crate) fn remove(&mut self, e: (u32, u64), h: HeadRef) -> bool {
+        let Some(set) = self.by.get_mut(&e) else {
+            return false;
+        };
+        let was = set.remove(&h);
+        if set.is_empty() {
+            self.by.remove(&e);
+        }
+        was
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.by.is_empty()
+    }
+
+    pub(crate) fn heads(&self) -> impl Iterator<Item = HeadRef> + '_ {
+        self.by.values().flat_map(|s| s.iter().copied())
+    }
 }
 
 /// A component of a key, as it compares: (the label of its gap or head; past every label for
@@ -494,10 +636,22 @@ impl Doc {
         let rec = self.log.find(q, c.counter)?;
         let op = self.log.get(rec);
         match &op.body {
-            Body::Move { prefix, .. } => Some(KeyPrefix {
-                base: prefix.clone(),
-                last: Some(c),
-            }),
+            Body::Move { prefix, links, .. } => {
+                // FORMAT 4: a linked head's choice takes the position of the head it is linked
+                // to (and so on back to the first head of the run that is not linked): its key
+                // is the one it shows while it follows, as long as that head shows this move's
+                // choice, so a link that stands down moves nothing that did not move since.
+                let mut i = c.counter - op.id.counter;
+                if !links.is_empty() {
+                    while i > 0 && links.binary_search(&(i as u32)).is_ok() {
+                        i -= 1;
+                    }
+                }
+                Some(KeyPrefix {
+                    base: prefix.clone(),
+                    last: Some(Id::new(op.id.peer, op.id.counter + i)),
+                })
+            }
             _ => None,
         }
     }
@@ -686,6 +840,9 @@ impl Doc {
     /// The positions of the key head `h` shows, the sections it may be derived from as the cache
     /// has them.
     fn fresh_prefix(&self, h: HeadRef) -> KeyPrefix {
+        if let Some(f) = self.sections.follows.get(&h) {
+            return self.key_prefix(f.target);
+        }
         let src = self
             .reg_state(&RegKey::Place {
                 peer: h.0,
@@ -783,7 +940,11 @@ impl Doc {
         if let Some(o) = &mut self.sections.order {
             o.insert_after(cut, h);
         }
+        self.sections.all_heads.insert(h);
         self.section_dirty(h);
+        // FORMAT 4: the sections of the walk forest, and the followers' starts, whose `left` the
+        // new head took from the section it cut.
+        self.walk_cut(cut, h);
         self.note_off_cut(h);
         // An undone section cut from text may be cut from this one now, or from another (a
         // new section between it and the one it was cut from changes the way back): those whose
@@ -849,9 +1010,23 @@ impl Doc {
         if let Some(o) = &mut self.sections.order {
             o.remove(h);
         }
+        self.sections.all_heads.remove(&h);
         self.sections.keys.remove(&h);
         self.sections.off_cut.remove(&h);
         self.unindex_off_cut(h);
+        // FORMAT 4: every follower is looked at again, its walk too (a transaction taken back: rare).
+        self.note_follow(h, None);
+        self.sections.walk.clear();
+        self.sections.walk_kids.clear();
+        // (FORMAT 4, fifth revision: the followers noted under its section are noted again at the
+        // settle, where the section before it holds their `left`.)
+        self.sections.walk_starts.remove(&Some(h));
+        let fs: Vec<HeadRef> = self.sections.follows.keys().copied().collect();
+        for f in fs {
+            self.sections.walk_dirty.insert(f);
+            self.sections.walk_retarget.insert(f);
+            self.section_dirty(f);
+        }
         let held = self.off_cut_left_in(Some(h));
         if let Some(n) = next {
             self.section_dirty(n);
@@ -878,6 +1053,74 @@ impl Doc {
     /// moves those that are not where their keys sort. Every change of the order is recorded as
     /// a `Change::Move` (or a `Reset` when many sections moved at once).
     pub(crate) fn settle_sections(&mut self) {
+        self.settle_sections_inner();
+    }
+
+    fn settle_sections_inner(&mut self) {
+        if !self.sections.dirty_causes.is_empty() {
+            let mut ds = std::mem::take(&mut self.sections.dirty_causes);
+            ds.sort_unstable();
+            ds.dedup();
+            for d in ds {
+                let hs: Vec<HeadRef> = self
+                    .sections
+                    .heads_by_cause
+                    .get(&d)
+                    .map(|m| m.keys().copied().collect())
+                    .unwrap_or_default();
+                for h in hs {
+                    self.section_dirty(h);
+                }
+            }
+        }
+        // FORMAT 4: the followers whose walk a head made or taken back may have changed, walked
+        // again for the link they follow by; only one whose target changed is placed again (most
+        // enters change a walk and no target). One whose link or predecessor is gone is left to the
+        // loop below.
+        let mut rewalk: HashSet<HeadRef> = HashSet::new();
+        if !self.sections.walk_dirty.is_empty() {
+            let all = std::mem::take(&mut self.sections.walk_all_retarget);
+            self.sections.walk_moved.clear();
+            self.sections.walk_epoch += 1;
+            let mut ws: Vec<HeadRef> = std::mem::take(&mut self.sections.walk_dirty).into_iter().collect();
+            ws.sort_unstable();
+            for f in ws {
+                let Some(old) = self.sections.follows.get(&f).cloned() else {
+                    continue;
+                };
+                if !self.is_head_ref(f) || !self.is_head_ref(old.pred) {
+                    rewalk.insert(f);
+                    self.section_dirty(f);
+                    continue;
+                }
+                if !all && !self.sections.walk_retarget.contains(&f) {
+                    // (Its target stays; its walk is noted in the forest again, so a head made later
+                    // on it finds it.)
+                    let start = self.left_section(f);
+                    if let Some(st) = start
+                        && st != old.pred
+                    {
+                        self.walk_node(st);
+                    }
+                    self.note_follow(f, Some(Follow { start, ..old }));
+                    continue;
+                }
+                let (target, start) = self.walk_target(f, old.pred, old.stamp);
+                let changed = target != old.target;
+                self.note_follow(
+                    f,
+                    Some(Follow {
+                        target,
+                        start,
+                        ..old
+                    }),
+                );
+                if changed {
+                    self.section_dirty(f);
+                }
+            }
+            self.sections.walk_retarget.clear();
+        }
         if self.sections.dirty.is_empty() {
             return;
         }
@@ -898,11 +1141,23 @@ impl Doc {
         // With them, the undone sections cut from the text of one of them (their keys may be
         // derived from it), and so on.
         let mut all: HashSet<HeadRef> = dirty.iter().copied().collect();
-        if !self.sections.off_cut.is_empty() {
+        if !self.sections.off_cut.is_empty() || !self.sections.followed_by.is_empty() {
             // An undone head derived from section `t` holds its `left` in `t` or in a section
             // `t` was cut from (`cut_chain`): those are the ones to look at for each `t`.
             let mut work: Vec<HeadRef> = all.iter().copied().collect();
             while let Some(t) = work.pop() {
+                // FORMAT 4: the heads that follow it (their keys are made of its key; their
+                // targets stay, a walk reads no key).
+                if let Some(fs) = self.sections.followed_by.get(&t) {
+                    for &f in fs {
+                        if self.is_head_ref(f) && all.insert(f) {
+                            work.push(f);
+                        }
+                    }
+                }
+                if self.sections.off_cut.is_empty() {
+                    continue;
+                }
                 for x in self.cut_chain(Some(t)) {
                     for d in self.off_cut_left_in(x) {
                         if all.contains(&d) || !self.is_head_ref(d) {
@@ -916,10 +1171,39 @@ impl Doc {
                 }
             }
         }
-        let mut list: Vec<HeadRef> = all.into_iter().collect();
         let o = self.sections.order.as_ref().expect("built");
-        list.sort_by_key(|h| o.label.get(h).copied().unwrap_or(0));
+        // (Each label read once: sorting by a lookup read two for every comparison, the most of a
+        // move's import when thousands of sections follow the moved one.)
+        let mut keyed: Vec<(u64, HeadRef)> = all
+            .into_iter()
+            .map(|h| (o.label.get(&h).copied().unwrap_or(0), h))
+            .collect();
+        keyed.sort_unstable();
+        let list: Vec<HeadRef> = keyed.into_iter().map(|(_, h)| h).collect();
         for &h in &list {
+            // FORMAT 4: the link in force; its target is kept while the link is the same (a walk
+            // that changed was walked again above), else walked in the forest.
+            let fol = match self.links_standing(h) {
+                None => None,
+                Some((st, choice, pred)) => {
+                    let kept = if rewalk.contains(&h) {
+                        None
+                    } else {
+                        self.sections.follows.get(&h).filter(|f| f.choice == choice).cloned()
+                    };
+                    Some(kept.unwrap_or_else(|| {
+                        let (target, start) = self.walk_target(h, pred, st);
+                        Follow {
+                            choice,
+                            pred,
+                            target,
+                            stamp: st,
+                            start,
+                        }
+                    }))
+                }
+            };
+            self.note_follow(h, fol);
             let p = self.fresh_prefix(h);
             if p.is_empty() {
                 self.sections.keys.remove(&h);
@@ -1086,8 +1370,14 @@ impl Doc {
     /// Checks the order of every section, and makes it anew when it is not the keys' order
     /// (many sections placed again at once: a snapshot loaded, an import of many moves).
     fn order_all(&mut self) {
-        let n = self.rope.total().heads;
-        let heads: Vec<HeadRef> = (0..n).filter_map(|k| self.nth_head(k)).collect();
+        let heads: Vec<HeadRef> = self
+            .rope
+            .order()
+            .iter()
+            .flat_map(|&l| self.rope.leaves[l as usize].pieces.iter())
+            .filter(|p| p.head())
+            .map(|p| (p.peer, p.counter))
+            .collect();
         let sorted = heads
             .windows(2)
             .all(|w| self.cmp_sections(Some(w[0]), Some(w[1])) == Ordering::Less);
@@ -1096,20 +1386,36 @@ impl Doc {
         }
         let mut order = heads.clone();
         order.sort_by(|a, b| self.cmp_sections(Some(*a), Some(*b)));
-        // Every section's pieces, the first section's staying first. In the order shown: a
-        // section is cut while the next one is still there, so its cut ends at the next head
-        // (cut from the last, each would walk over every leaf emptied after it: the square of
-        // the sections).
-        let mut by_head: HashMap<HeadRef, Vec<Piece>> = HashMap::new();
-        for h in heads.iter() {
-            let (p, _, _) = self.cut_section(*h);
-            by_head.insert(*h, p);
+        // The rope is built anew in the new order, the pieces before the first head staying first
+        // (placed one by one at the end, as 0.1.0 did, each reorder left the leaves it emptied
+        // behind: a document reordered often grew without bound, and so did every split's cost).
+        let mut first: Vec<Piece> = Vec::new();
+        let mut by_head: HashMap<HeadRef, Vec<Piece>> = HashMap::with_capacity(heads.len());
+        let mut cur: Option<HeadRef> = None;
+        for &l in self.rope.order() {
+            for p in &self.rope.leaves[l as usize].pieces {
+                if p.head() {
+                    let h = (p.peer, p.counter);
+                    cur = Some(h);
+                    by_head.insert(h, vec![*p]);
+                } else {
+                    match cur {
+                        None => first.push(*p),
+                        Some(h) => by_head.get_mut(&h).expect("noted").push(*p),
+                    }
+                }
+            }
         }
-        let mut at = self.rope_end_of(None);
         for h in order {
-            for p in by_head.remove(&h).unwrap_or_default() {
-                let placed = self.place_piece(at.0, at.1, p);
-                at = (placed.0, placed.1 + 1);
+            first.extend(by_head.remove(&h).unwrap_or_default());
+        }
+        self.rope = crate::rope::Rope::from_pieces(first);
+        for m in self.ids.iter_mut() {
+            m.clear();
+        }
+        for (l, leaf) in self.rope.leaves.iter().enumerate() {
+            for p in &leaf.pieces {
+                self.ids[p.peer as usize].insert(p.counter, l as u32);
             }
         }
         if self.recording() {
@@ -1415,6 +1721,17 @@ impl Doc {
         )
     }
 
+    /// The head whose key's positions the key of `head` takes (format 4), while `head` follows by a link in force (its section is hidden: its
+    /// making undone, or deleted by a cause the link names; the link not released, its move on, the
+    /// head it names before `head` before it in the list): the target of its walk. `None`: `head`
+    /// follows nothing (its key is its own), or it is no head. As the last settle left it (a read
+    /// settles).
+    pub fn follows(&self, head: Id) -> Option<Id> {
+        let q = self.known_peer(head.peer)?;
+        let f = self.sections.follows.get(&(q, head.counter))?;
+        Some(Id::new(self.peers[f.target.0 as usize], f.target.1))
+    }
+
     /// The head of the section shown after the section of `head` (`None` for `head`: after the
     /// first section; `None`: it is the last, or no head). O(log n).
     pub fn next_section(&self, head: Option<Id>) -> Option<Id> {
@@ -1550,6 +1867,130 @@ impl Doc {
                 return Err("labels are not one to one".into());
             }
         }
+        // FORMAT 4: the links and the releases made again from the moves with effect.
+        let mut links: HashMap<HeadRef, Vec<Id>> = HashMap::new();
+        let mut rels: HashMap<Id, Vec<u32>> = HashMap::new();
+        let mut recs: Vec<u32> = self.sections.moved.iter().copied().collect();
+        recs.sort_unstable();
+        for r in recs {
+            let op = self.log.get(r);
+            if let Body::Move {
+                heads: hs,
+                links: ls,
+                releases,
+                ..
+            } = &op.body
+            {
+                for &i in ls.iter() {
+                    let hh = hs[i as usize];
+                    if let Some(q) = self.known_peer(hh.peer) {
+                        links
+                            .entry((q, hh.counter))
+                            .or_default()
+                            .push(Id::new(op.id.peer, op.id.counter + u64::from(i)));
+                    }
+                }
+                for &c in releases.iter() {
+                    rels.entry(c).or_default().push(r);
+                }
+            }
+        }
+        for (h, cs) in &links {
+            let mut a = cs.clone();
+            a.sort_unstable();
+            let mut b = self.sections.links_of.get(h).cloned().unwrap_or_default();
+            b.sort_unstable();
+            if a != b {
+                return Err(format!("head {}@{}: its links are not the ones noted", h.1, h.0));
+            }
+        }
+        if links.len() != self.sections.links_of.len() {
+            return Err("links are noted of a head no move links".into());
+        }
+        // FORMAT 4: the ordered sets of heads, as noted.
+        let lk: BTreeSet<HeadRef> = self.sections.links_of.keys().copied().collect();
+        if lk != self.sections.linked_heads {
+            return Err("the linked heads are not the ones noted".into());
+        }
+        let ah: BTreeSet<HeadRef> = heads.iter().copied().collect();
+        if ah != self.sections.all_heads {
+            return Err("the heads are not the ones noted".into());
+        }
+        // FORMAT 4 (fourth revision): the walk forest, as noted.
+        self.check_walk_forest()?;
+        let mut by_cause: HashMap<Id, HashMap<HeadRef, u32>> = HashMap::new();
+        for r in self.sections.moved.iter().copied() {
+            if let Body::Move {
+                heads: hs,
+                links: ls,
+                causes,
+                ..
+            } = &self.log.get(r).body
+            {
+                for (j, &i) in ls.iter().enumerate() {
+                    let hh = hs[i as usize];
+                    if let (Some(q), Some(cs)) = (self.known_peer(hh.peer), causes.get(j)) {
+                        for &x in cs.iter() {
+                            *by_cause.entry(x).or_default().entry((q, hh.counter)).or_default() += 1;
+                        }
+                    }
+                }
+            }
+        }
+        if by_cause != self.sections.heads_by_cause {
+            return Err("the heads by cause are not the ones noted".into());
+        }
+        let mut by_head: HashMap<HeadRef, HashMap<Id, u32>> = HashMap::new();
+        for (x, m) in &by_cause {
+            for (h, n) in m {
+                by_head.entry(*h).or_default().insert(*x, *n);
+            }
+        }
+        if by_head != self.sections.causes_by_head {
+            return Err("the causes by head are not the ones noted".into());
+        }
+        let naive_follow = |h: HeadRef| -> Option<(Id, HeadRef)> {
+            let cs = links.get(&h)?;
+            let hid = Id::new(self.peers[h.0 as usize], h.1);
+            let mut best: Option<(crate::id::Stamp, Id, HeadRef)> = None;
+            for &c in cs {
+                if self.choice_off(c) {
+                    continue;
+                }
+                let st = {
+                    let q = self.known_peer(c.peer)?;
+                    self.log.get(self.log.find(q, c.counter)?).stamp()
+                };
+                // Released: a move that is on names `c` among the choices it releases.
+                let _ = (hid, st);
+                let released = rels
+                    .get(&c)
+                    .is_some_and(|rs| rs.iter().any(|&r2| !self.choice_off(self.log.get(r2).id)));
+                if released {
+                    continue;
+                }
+                if !self.link_holds(c, h) {
+                    continue;
+                }
+                let q = self.known_peer(c.peer)?;
+                let rec = self.log.find(q, c.counter)?;
+                let op = self.log.get(rec);
+                let Body::Move { heads: hs, .. } = &op.body else {
+                    continue;
+                };
+                let i = (c.counter - op.id.counter) as usize;
+                let p = hs[i - 1];
+                let pred = (self.known_peer(p.peer)?, p.counter);
+                if o.label[&pred] >= o.label[&h] {
+                    continue;
+                }
+                if best.is_none_or(|b| op.stamp() > b.0) {
+                    best = Some((op.stamp(), c, pred));
+                }
+            }
+            let (st, c, pred) = best?;
+            Some((c, self.follow_target(h, pred, st)))
+        };
         // Keys computed again, in the list's order (a derived key reads the one before it).
         let mut by_list = heads.clone();
         by_list.sort_by_key(|h| o.label[h]);
@@ -1561,7 +2002,17 @@ impl Doc {
                     counter: h.1,
                 })
                 .1;
-            let p: KeyPrefix = if let Some(c) = src {
+            let fol = naive_follow(*h);
+            let kept = self.sections.follows.get(h).map(|f| (f.choice, f.target));
+            if fol != kept {
+                return Err(format!(
+                    "head {}@{}: follows {:?} computed, {:?} kept",
+                    h.1, self.peers[h.0 as usize], fol, kept
+                ));
+            }
+            let p: KeyPrefix = if let Some((_, t)) = fol {
+                fresh.get(&t).cloned().unwrap_or_else(KeyPrefix::none)
+            } else if let Some(c) = src {
                 self.choice_prefix(c).unwrap_or_else(KeyPrefix::none)
             } else if !self.derived_head(*h) {
                 self.initial_prefix(*h)
@@ -1747,3 +2198,1432 @@ enum Comp2 {
     Head(HeadRef),
     Pos(Id),
 }
+
+// ----- FORMAT 4: links ----------------------------------------------------------------------
+//
+// A move of format 4 (tag 16) may say that its choice for head `i` (i >= 1) is **linked** to its
+// head `i - 1`, its predecessor (its writer saw the head hidden, its text continuing the
+// predecessor's paragraph). A linked choice that is on, that no release in force names, and whose
+// predecessor is before its head in the list is a **link** of that head; the one with the largest
+// stamp is **in force**, and while one is the head shows the **followed key** whatever its place
+// register shows: the positions of its **target**'s key, then itself. The target is the section
+// that holds the head's `left` when that is the predecessor, or a section cut from the
+// predecessor's text by a chain of sections each cut from text and made after the move (each
+// holding its `left` in the next, the last in the predecessor); with no such chain, the
+// predecessor. A release (of a move with effect) names a linked choice of one of its own heads
+// and takes it, and every linked choice of that head whose move has a smaller stamp, out of force
+// while its own choice for that head is on.
+
+impl Doc {
+    /// The move (with effect) a choice `c` is a position of, with its log index and `c`'s place.
+    fn choice_move(&self, c: Id) -> Option<(u32, usize)> {
+        let q = self.known_peer(c.peer)?;
+        let rec = self.log.find(q, c.counter)?;
+        if !self.sections.moved.contains(&rec) {
+            return None;
+        }
+        let op = self.log.get(rec);
+        match &op.body {
+            Body::Move { heads, .. } => {
+                let i = (c.counter - op.id.counter) as usize;
+                (i < heads.len()).then_some((rec, i))
+            }
+            _ => None,
+        }
+    }
+
+    /// Notes the links and the releases of move `rec`, which has effect.
+    pub(crate) fn note_links(&mut self, rec: u32) {
+        let op = self.log.get(rec);
+        let Body::Move {
+            heads,
+            links,
+            releases,
+            ..
+        } = &op.body
+        else {
+            return;
+        };
+        if links.is_empty() && releases.is_empty() {
+            return;
+        }
+        let (peer, first) = (op.id.peer, op.id.counter);
+        let causes = match &op.body {
+            Body::Move { causes, .. } => causes.clone(),
+            _ => Default::default(),
+        };
+        let (heads, links, releases) = (heads.clone(), links.clone(), releases.clone());
+        for (j, &i) in links.iter().enumerate() {
+            let h = heads[i as usize];
+            if let Some(q) = self.known_peer(h.peer) {
+                self.sections.linked_heads.insert((q, h.counter));
+                if let Some(cs) = causes.get(j) {
+                    for &x in cs.iter() {
+                        *self
+                            .sections
+                            .heads_by_cause
+                            .entry(x)
+                            .or_default()
+                            .entry((q, h.counter))
+                            .or_default() += 1;
+                        *self
+                            .sections
+                            .causes_by_head
+                            .entry((q, h.counter))
+                            .or_default()
+                            .entry(x)
+                            .or_default() += 1;
+                    }
+                }
+                let c = Id::new(peer, first + u64::from(i));
+                // (Kept in the order of their moves' stamps: the newest standing is found first.)
+                let st = self.link_stamp(c);
+                let at = {
+                    let v = self.sections.links_of.get(&(q, h.counter));
+                    v.map_or(0, |v| v.partition_point(|x| self.link_stamp(*x) <= st))
+                };
+                self.sections
+                    .links_of
+                    .entry((q, h.counter))
+                    .or_default()
+                    .insert(at, c);
+                self.section_dirty((q, h.counter));
+            }
+        }
+        for &c in releases.iter() {
+            self.sections.released_of.entry(c).or_default().push(rec);
+            if let Some(h) = self.choice_head(c) {
+                self.section_dirty(h);
+            }
+        }
+    }
+
+    /// FORMAT 4: the head linked choice `c` names (`None`: its move is not integrated, or `c` is
+    /// no choice of a move).
+    pub(crate) fn choice_head(&self, c: Id) -> Option<HeadRef> {
+        let (rec, i) = self.choice_move(c)?;
+        let Body::Move { heads, .. } = &self.log.get(rec).body else {
+            return None;
+        };
+        let h = heads.get(i)?;
+        Some((self.known_peer(h.peer)?, h.counter))
+    }
+
+    /// FORMAT 4: whether linked choice `c` is released: a move with effect that is on names it.
+    pub(crate) fn released(&self, c: Id) -> bool {
+        self.sections.released_of.get(&c).is_some_and(|rs| {
+            rs.iter()
+                .any(|&r| self.sections.moved.contains(&r) && !self.choice_off(self.log.get(r).id))
+        })
+    }
+
+    /// FORMAT 4, a writer: the linked choices of head `h` it releases when it moves `h` without
+    /// linking it: every one it has, also one another writer's release takes already (that release
+    /// may be undone, and this one stands for the move it goes with), but not one a release of its
+    /// own that is on takes (its own release goes off only by an undo, and its undo takes this move
+    /// off first: the undo is last in, first out).
+    pub(crate) fn links_to_release(&self, h: Id) -> Vec<Id> {
+        let Some(q) = self.known_peer(h.peer) else {
+            return Vec::new();
+        };
+        self.sections
+            .links_of
+            .get(&(q, h.counter))
+            .map(|cs| {
+                cs.iter().copied().filter(|c| !self.released_by_own(*c)).collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// FORMAT 4, a writer: whether linked choice `c` is released by a move of its own that is on.
+    fn released_by_own(&self, c: Id) -> bool {
+        self.sections.released_of.get(&c).is_some_and(|rs| {
+            rs.iter().any(|&r| {
+                let id = self.log.get(r).id;
+                id.peer == self.peer && self.sections.moved.contains(&r) && !self.choice_off(id)
+            })
+        })
+    }
+
+    /// FORMAT 4: notes the roots a deletion again (tag 17) repeats: each a deletion of its own
+    /// writer at a smaller counter (any other name repeats nothing). The heads whose links name
+    /// such a root are placed again: the newest of a root's chain decides whether it hides.
+    pub(crate) fn note_repeats(&mut self, rec: u32) {
+        let op = self.log.get(rec);
+        let Body::Delete { repeats, .. } = &op.body else {
+            return;
+        };
+        let e = op.id;
+        let roots: Vec<Id> = repeats
+            .iter()
+            .copied()
+            .filter(|d| d.peer == e.peer && d.counter < e.counter)
+            .collect();
+        for d in roots {
+            self.sections.repeated_by.entry(d).or_default().push(rec);
+            self.dirty_cause(d);
+        }
+    }
+
+    /// FORMAT 4: forgets the roots of a deletion again taken back.
+    pub(crate) fn unnote_repeats(&mut self, rec: u32) {
+        let Body::Delete { repeats, .. } = &self.log.get(rec).body else {
+            return;
+        };
+        for d in repeats.clone().iter() {
+            if let Some(v) = self.sections.repeated_by.get_mut(d) {
+                v.retain(|x| *x != rec);
+                if v.is_empty() {
+                    self.sections.repeated_by.remove(d);
+                }
+                self.dirty_cause(*d);
+            }
+        }
+    }
+
+    /// FORMAT 4: notes that the heads whose links name cause `d` are to be placed again (once
+    /// a settle, however many deletions again of it came).
+    fn dirty_cause(&mut self, d: Id) {
+        if self.sections.heads_by_cause.contains_key(&d) {
+            self.sections.dirty_causes.push(d);
+        }
+    }
+
+    /// FORMAT 4: the deletion that decides for cause `d`: the newest of `d` and the deletions
+    /// again of its writer that name `d` as their root (`None`: `d` is no deletion).
+    pub(crate) fn cause_decider(&self, d: Id) -> Option<u32> {
+        let q = self.known_peer(d.peer)?;
+        let rec = self.log.find(q, d.counter)?;
+        let op = self.log.get(rec);
+        if op.id != d || !matches!(op.body, Body::Delete { .. }) {
+            return None;
+        }
+        // (While a replica reads without its open group, a member of that group is not there.)
+        let reading = |r: u32| {
+            let id = self.log.get(r).id;
+            id.peer == self.peer
+                && self
+                    .sections
+                    .reading_off
+                    .iter()
+                    .any(|&(a, l)| id.counter >= a && id.counter < a + l)
+        };
+        Some(
+            self.sections
+                .repeated_by
+                .get(&d)
+                .and_then(|v| v.iter().rev().copied().find(|&r| !reading(r)))
+                .unwrap_or(rec),
+        )
+    }
+
+    /// FORMAT 4: whether cause `cause` hides head `h`: `h` itself with its insertion off; or, for
+    /// a deletion, the newest of it and the deletions again of its writer that name it as their
+    /// root is on and names `h`.
+    pub(crate) fn cause_hides(&self, cause: Id, h: HeadRef) -> bool {
+        let hid = Id::new(self.peers[h.0 as usize], h.1);
+        if cause == hid {
+            return self.head_off(h);
+        }
+        let Some(r) = self.cause_decider(cause) else {
+            return false;
+        };
+        let op = self.log.get(r);
+        let Body::Delete { targets, .. } = &op.body else {
+            return false;
+        };
+        !self.choice_off(op.id) && targets.iter().any(|t| t.contains(hid))
+    }
+
+    /// FORMAT 4: whether the linked choice `c` of head `h` holds: `h`'s insertion is off (an
+    /// undone split always hides its head), or one of its causes still hides `h`. (Third
+    /// revision: no clause "shown where the link's move put it".)
+    pub(crate) fn link_holds(&self, c: Id, h: HeadRef) -> bool {
+        if self.head_off(h) {
+            return true;
+        }
+        let Some((rec, i)) = self.choice_move(c) else {
+            return false;
+        };
+        let Body::Move { links, causes, .. } = &self.log.get(rec).body else {
+            return false;
+        };
+        let Ok(j) = links.binary_search(&(i as u32)) else {
+            return false;
+        };
+        if let Some(cs) = causes.get(j)
+            && cs.iter().any(|x| self.cause_hides(*x, h))
+        {
+            return true;
+        }
+        false
+    }
+
+    /// FORMAT 4, a writer: what hides head `h` now, as the causes of a link: `h` itself when its
+    /// insertion is off, and for every deletion that is on and names it, its root (a deletion
+    /// again names its roots; any other deletion is its own root). Found among the deletions
+    /// that name a head (`head_dels`), from the newest.
+    #[cfg_attr(not(debug_assertions), allow(dead_code))]
+    pub(crate) fn causes_of(&self, h: Id) -> Vec<Id> {
+        let Some(q) = self.known_peer(h.peer) else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        if self.head_off((q, h.counter)) {
+            out.push(h);
+        }
+        let Some(at) = self.locate(q, h.counter) else {
+            return out;
+        };
+        let mut need = self.piece(at).dels;
+        for &r in self.sections.head_dels.iter().rev() {
+            if need == 0 {
+                break;
+            }
+            let op = self.log.get(r);
+            if let Body::Delete { targets, repeats } = &op.body
+                && !self.is_off(op.id)
+                && targets.iter().any(|t| t.contains(h))
+            {
+                let e = op.id;
+                let roots: Vec<Id> = repeats
+                    .iter()
+                    .copied()
+                    .filter(|d| d.peer == e.peer && d.counter < e.counter)
+                    .collect();
+                if roots.is_empty() {
+                    out.push(e);
+                } else {
+                    out.extend(roots);
+                }
+                need -= 1;
+            }
+        }
+        let mut seen = HashSet::new();
+        out.retain(|x| seen.insert(*x));
+        out
+    }
+
+    /// FORMAT 4: `causes_of` for every head of `hs` at once, in one pass over the log of deletions
+    /// that name heads, from its end (a move of a paragraph of many joined parts asks for all its
+    /// parts: one pass, not one a part).
+    pub(crate) fn causes_of_many(&self, hs: &[Id]) -> Vec<Vec<Id>> {
+        let mut out: Vec<Vec<Id>> = vec![Vec::new(); hs.len()];
+        let mut need: Vec<u32> = vec![0; hs.len()];
+        let mut slots: std::collections::BTreeMap<HeadRef, usize> = std::collections::BTreeMap::new();
+        let mut total: u64 = 0;
+        for (i, h) in hs.iter().enumerate() {
+            let Some(q) = self.known_peer(h.peer) else {
+                continue;
+            };
+            if self.head_off((q, h.counter)) {
+                out[i].push(*h);
+            }
+            let Some(at) = self.locate(q, h.counter) else {
+                continue;
+            };
+            need[i] = self.piece(at).dels;
+            total += u64::from(need[i]);
+            slots.insert((q, h.counter), i);
+        }
+        let mut hit: Vec<usize> = Vec::new();
+        for &r in self.sections.head_dels.iter().rev() {
+            if total == 0 {
+                break;
+            }
+            let op = self.log.get(r);
+            let Body::Delete { targets, repeats } = &op.body else {
+                continue;
+            };
+            if self.is_off(op.id) {
+                continue;
+            }
+            hit.clear();
+            for t in targets.iter() {
+                let Some(q) = self.known_peer(t.start.peer) else {
+                    continue;
+                };
+                for (_, &i) in slots.range((q, t.start.counter)..(q, t.end())) {
+                    if need[i] > 0 {
+                        hit.push(i);
+                    }
+                }
+            }
+            if hit.is_empty() {
+                continue;
+            }
+            hit.sort_unstable();
+            hit.dedup();
+            let e = op.id;
+            let roots: Vec<Id> = repeats
+                .iter()
+                .copied()
+                .filter(|d| d.peer == e.peer && d.counter < e.counter)
+                .collect();
+            for &i in &hit {
+                if roots.is_empty() {
+                    out[i].push(e);
+                } else {
+                    out[i].extend(roots.iter().copied());
+                }
+                need[i] -= 1;
+                total -= 1;
+            }
+        }
+        for o in out.iter_mut() {
+            let mut seen = HashSet::new();
+            o.retain(|x| seen.insert(*x));
+        }
+        out
+    }
+
+    /// FORMAT 4: whether the deletion of `targets` names a head.
+    pub(crate) fn names_a_head(&self, targets: &[crate::id::IdRange]) -> bool {
+        targets.iter().any(|r| {
+            self.known_peer(r.start.peer).is_some_and(|q| {
+                self.sections
+                    .all_heads
+                    .range((q, r.start.counter)..(q, r.end()))
+                    .next()
+                    .is_some()
+            })
+        })
+    }
+
+    /// Forgets the links and the releases of move `rec` (a transaction taken back).
+    pub(crate) fn unnote_links(&mut self, rec: u32) {
+        let op = self.log.get(rec);
+        let Body::Move {
+            heads,
+            links,
+            releases,
+            ..
+        } = &op.body
+        else {
+            return;
+        };
+        let (peer, first) = (op.id.peer, op.id.counter);
+        let causes = match &op.body {
+            Body::Move { causes, .. } => causes.clone(),
+            _ => Default::default(),
+        };
+        let (heads, links, releases) = (heads.clone(), links.clone(), releases.clone());
+        for (j, &i) in links.iter().enumerate() {
+            let h = heads[i as usize];
+            if let Some(q) = self.known_peer(h.peer) {
+                if let Some(cs) = causes.get(j) {
+                    for &x in cs.iter() {
+                        if let Some(v) = self.sections.heads_by_cause.get_mut(&x) {
+                            if let Some(n) = v.get_mut(&(q, h.counter)) {
+                                *n -= 1;
+                                if *n == 0 {
+                                    v.remove(&(q, h.counter));
+                                }
+                            }
+                            if v.is_empty() {
+                                self.sections.heads_by_cause.remove(&x);
+                            }
+                        }
+                        if let Some(v) = self.sections.causes_by_head.get_mut(&(q, h.counter)) {
+                            if let Some(n) = v.get_mut(&x) {
+                                *n -= 1;
+                                if *n == 0 {
+                                    v.remove(&x);
+                                }
+                            }
+                            if v.is_empty() {
+                                self.sections.causes_by_head.remove(&(q, h.counter));
+                            }
+                        }
+                    }
+                }
+                let c = Id::new(peer, first + u64::from(i));
+                if let Some(v) = self.sections.links_of.get_mut(&(q, h.counter)) {
+                    v.retain(|x| *x != c);
+                    if v.is_empty() {
+                        self.sections.links_of.remove(&(q, h.counter));
+                        self.sections.linked_heads.remove(&(q, h.counter));
+                    }
+                }
+                self.section_dirty((q, h.counter));
+            }
+        }
+        for &c in releases.iter() {
+            if let Some(v) = self.sections.released_of.get_mut(&c) {
+                v.retain(|x| *x != rec);
+                if v.is_empty() {
+                    self.sections.released_of.remove(&c);
+                }
+            }
+            if let Some(h) = self.choice_head(c) {
+                self.section_dirty(h);
+            }
+        }
+    }
+
+    /// The heads of the moves among peer `q`'s counters `ranges` that link or release: their
+    /// sections are placed again when those counters are turned off or on.
+    pub(crate) fn dirty_linking(&mut self, q: u32, ranges: &[(u64, u64)]) {
+        if self.sections.links_of.is_empty() && self.sections.released_of.is_empty() {
+            return;
+        }
+        let mut hs: Vec<HeadRef> = Vec::new();
+        for &(a, b) in ranges {
+            for r in self.log.range(q, a, b) {
+                if let Body::Move {
+                    heads,
+                    links,
+                    releases,
+                    ..
+                } = &self.log.get(r).body
+                    && (!links.is_empty() || !releases.is_empty())
+                {
+                    hs.extend(
+                        heads
+                            .iter()
+                            .filter_map(|h| Some((self.known_peer(h.peer)?, h.counter))),
+                    );
+                    hs.extend(releases.iter().filter_map(|c| self.choice_head(*c)));
+                }
+            }
+        }
+        for h in hs {
+            self.section_dirty(h);
+        }
+    }
+
+    /// Whether choice `c` is off (its open group, read without, counts as off).
+    fn choice_off(&self, c: Id) -> bool {
+        self.is_off(c)
+            || (c.peer == self.peer
+                && self
+                    .sections
+                    .reading_off
+                    .iter()
+                    .any(|&(a, l)| c.counter >= a && c.counter < a + l))
+    }
+
+    /// The stamp of the move of a linked choice `c` (`None`: not integrated, or no move).
+    fn link_stamp(&self, c: Id) -> Option<crate::id::Stamp> {
+        let (rec, _) = self.choice_move(c)?;
+        Some(self.log.get(rec).stamp())
+    }
+
+    /// The visible head of the paragraph section `x` is shown in: the nearest visible head at or
+    /// before it in the order shown (`None`: before every visible head).
+    pub(crate) fn paragraph_of(&self, x: HeadRef) -> Option<HeadRef> {
+        let mut k = self.head_rank(x)?;
+        loop {
+            let h = self.nth_head(k)?;
+            if self.head_visible(h) {
+                return Some(h);
+            }
+            k = k.checked_sub(1)?;
+        }
+    }
+
+    pub(crate) fn head_visible(&self, h: HeadRef) -> bool {
+        self.locate(h.0, h.1).is_some_and(|at| self.piece(at).visible())
+    }
+
+    fn head_stamp(&self, h: HeadRef) -> Option<crate::id::Stamp> {
+        let rec = self.log.find(h.0, h.1)?;
+        Some(self.log.get(rec).stamp())
+    }
+
+    /// Whether head `a` is before head `b` in the list.
+    pub(crate) fn list_before(&self, a: HeadRef, b: HeadRef) -> bool {
+        match &self.sections.order {
+            Some(o) => match (o.label.get(&a), o.label.get(&b)) {
+                (Some(x), Some(y)) => x < y,
+                _ => false,
+            },
+            None => match (self.head_rank(a), self.head_rank(b)) {
+                (Some(x), Some(y)) => x < y,
+                _ => false,
+            },
+        }
+    }
+
+    /// The links of head `h` that are in force (on, not released, the predecessor before `h`
+    /// in the list), each as (stamp, choice, predecessor).
+    fn links_standing(&self, h: HeadRef) -> Option<(crate::id::Stamp, Id, HeadRef)> {
+        let cs = self.sections.links_of.get(&h)?;
+        // (No link of `h` holds unless its insertion is off or a cause one of its links names hides
+        // it: asked once a cause, so a join undone and redone over many links of one head costs
+        // the causes and not the links.)
+        if !self.head_off(h)
+            && !self
+                .sections
+                .causes_by_head
+                .get(&h)
+                .is_some_and(|m| m.keys().any(|x| self.cause_hides(*x, h)))
+        {
+            return None;
+        }
+        // (In the order of their stamps: the newest that stands is in force.)
+        for &c in cs.iter().rev() {
+            if self.choice_off(c) || self.released(c) {
+                continue;
+            }
+            let Some((rec, i)) = self.choice_move(c) else {
+                continue;
+            };
+            let op = self.log.get(rec);
+            let Body::Move { heads, .. } = &op.body else {
+                continue;
+            };
+            if i == 0 {
+                continue;
+            }
+            let p = heads[i - 1];
+            let Some(pq) = self.known_peer(p.peer) else {
+                continue;
+            };
+            let pred = (pq, p.counter);
+            if !self.list_before(pred, h) {
+                continue;
+            }
+            if !self.link_holds(c, h) {
+                continue;
+            }
+            return Some((op.stamp(), c, pred));
+        }
+        None
+    }
+
+    /// The target of head `h` that follows `pred` by a link of stamp `st`, by the rule's own walk
+    /// (FORMAT.md, read as it is written: `check_sections` holds the walk forest against it).
+    pub(crate) fn follow_target(&self, h: HeadRef, pred: HeadRef, st: crate::id::Stamp) -> HeadRef {
+        let mut chain: Vec<HeadRef> = Vec::new();
+        let mut q = self.left_section(h);
+        loop {
+            match q {
+                Some(x) if x == pred => break,
+                Some(x)
+                    if x != h
+                        && self.list_before(pred, x)
+                        && self.list_before(x, h)
+                        && self.cut_from_text(x) =>
+                {
+                    chain.push(x);
+                    q = self.left_section(x);
+                }
+                _ => return pred,
+            }
+        }
+        let mut target = pred;
+        // (Cuts newer than the move, by stamps, from the predecessor on.)
+        for &x in chain.iter().rev() {
+            if self.head_stamp(x).is_some_and(|y| y > st) {
+                target = x;
+            } else {
+                break;
+            }
+        }
+        target
+    }
+
+    /// Notes what head `h` follows now (`None`: nothing).
+    pub(crate) fn note_follow(&mut self, h: HeadRef, f: Option<Follow>) {
+        if self.sections.follows.get(&h) == f.as_ref() {
+            return;
+        }
+        if let Some(o) = self.sections.follows.remove(&h) {
+            if let Some(set) = self.sections.followed_by.get_mut(&o.target) {
+                set.remove(&h);
+                if set.is_empty() {
+                    self.sections.followed_by.remove(&o.target);
+                }
+            }
+            // (Where it is noted: under its start as noted, or, when a head made since took its
+            // group, under the section that holds its `left` now.)
+            let e = self.head_left_elem(h);
+            let mut found = false;
+            for at in [Some(o.start), self.left_section_if_moved(h, o.start)].into_iter().flatten() {
+                if let Some(set) = self.sections.walk_starts.get_mut(&at) {
+                    found = set.remove(e, h);
+                    if set.is_empty() {
+                        self.sections.walk_starts.remove(&at);
+                    }
+                }
+                if found {
+                    break;
+                }
+            }
+        }
+        if let Some(f) = f {
+            self.sections
+                .followed_by
+                .entry(f.target)
+                .or_default()
+                .insert(h);
+            let e = self.head_left_elem(h);
+            self.sections.walk_starts.entry(f.start).or_default().insert(e, h);
+            self.sections.follows.insert(h, f);
+        }
+    }
+
+    // ----- FORMAT 4 (fourth revision): the walk forest -------------------------------------
+
+    /// The section a target walk goes on to from head `x`, and the section that holds `x`'s
+    /// `left` with whether `x` was cut from text (what `walk_kids` notes it under).
+    fn walk_step(&self, x: HeadRef) -> (Option<HeadRef>, Option<HeadRef>, bool) {
+        if !self.cut_from_text(x) {
+            return (None, None, false);
+        }
+        let l = self.left_section(x);
+        (l.filter(|p| self.list_before(*p, x)), l, true)
+    }
+
+    /// The node of head `s` in the walk forest, computed (with the sections above it that are not
+    /// in it yet) when it is not there: each section once, whatever the number of walks that read it.
+    fn walk_node(&mut self, s: HeadRef) -> WalkNode {
+        if let Some(n) = self.sections.walk.get(&s) {
+            return *n;
+        }
+        let bound = self.rope.total().heads as usize + 1;
+        let mut path: Vec<(HeadRef, (Option<HeadRef>, Option<HeadRef>, bool))> = Vec::new();
+        let mut v = s;
+        loop {
+            let step = self.walk_step(v);
+            path.push((v, step));
+            match step.0 {
+                Some(p) if !self.sections.walk.contains_key(&p) && path.len() < bound => v = p,
+                _ => break,
+            }
+        }
+        let mut last = None;
+        for &(v, (up, left, cut)) in path.iter().rev() {
+            let st = self.head_stamp(v);
+            let parent = up.and_then(|p| self.sections.walk.get(&p).copied().map(|n| (p, n)));
+            let node = match parent {
+                None => WalkNode {
+                    up: None,
+                    left,
+                    cut,
+                    depth: 0,
+                    jump: v,
+                    jmin: None,
+                },
+                Some((p, pn)) => self.walk_child(p, &pn, left, cut, st),
+            };
+            self.sections.walk.insert(v, node);
+            if cut {
+                let e = self.head_left_elem(v);
+                self.sections.walk_kids.entry(left).or_default().insert(e, v);
+            }
+            last = Some(node);
+        }
+        last.expect("a node")
+    }
+
+    /// The node of a section whose parent in the forest is `p` (Myers's rule: the jump of a child
+    /// skips the jumps of its parent and of the parent's jump when those two cover as many sections,
+    /// else it is the parent).
+    fn walk_child(
+        &self,
+        p: HeadRef,
+        pn: &WalkNode,
+        left: Option<HeadRef>,
+        cut: bool,
+        st: Option<crate::id::Stamp>,
+    ) -> WalkNode {
+        let jn = self.sections.walk[&pn.jump];
+        let jjd = self.sections.walk[&jn.jump].depth;
+        if pn.depth > 0 && pn.depth - jn.depth == jn.depth - jjd {
+            WalkNode {
+                up: Some(p),
+                left,
+                cut,
+                depth: pn.depth + 1,
+                jump: jn.jump,
+                jmin: st.min(pn.jmin).min(jn.jmin),
+            }
+        } else if pn.depth == 0 {
+            // (A child of a root: its jump is the root, and it covers itself alone.)
+            WalkNode {
+                up: Some(p),
+                left,
+                cut,
+                depth: 1,
+                jump: p,
+                jmin: st,
+            }
+        } else {
+            WalkNode {
+                up: Some(p),
+                left,
+                cut,
+                depth: pn.depth + 1,
+                jump: p,
+                jmin: st,
+            }
+        }
+    }
+
+    /// The ancestor of `v` at depth `d` (`v`'s depth at least `d`).
+    fn walk_ancestor(&self, mut v: HeadRef, d: u32) -> HeadRef {
+        loop {
+            let n = &self.sections.walk[&v];
+            if n.depth <= d {
+                return v;
+            }
+            if self.sections.walk[&n.jump].depth >= d {
+                v = n.jump;
+            } else {
+                v = n.up.expect("not a root");
+            }
+        }
+    }
+
+    /// The oldest stamp of the heads from `v` up to its ancestor at depth `d`, both with (`None`: a
+    /// head without one, older than every stamp).
+    fn walk_min(&self, mut v: HeadRef, d: u32) -> Option<crate::id::Stamp> {
+        let mut m: Option<Option<crate::id::Stamp>> = None;
+        let take = |m: Option<Option<crate::id::Stamp>>, x: Option<crate::id::Stamp>| {
+            Some(m.map_or(x, |y| y.min(x)))
+        };
+        loop {
+            let n = &self.sections.walk[&v];
+            if n.depth <= d {
+                return take(m, self.head_stamp(v)).flatten();
+            }
+            if self.sections.walk[&n.jump].depth >= d {
+                m = take(m, n.jmin);
+                v = n.jump;
+            } else {
+                m = take(m, self.head_stamp(v));
+                v = n.up.expect("not a root");
+            }
+        }
+    }
+
+    /// The target of head `h` that follows `pred` by a link of stamp `st` (FORMAT.md's walk, in the
+    /// forest), and the section its walk starts at. The walk from the section holding `h`'s `left`
+    /// reaches `pred` when `pred` is its ancestor in the forest; the target is then the deepest
+    /// section on the way down from `pred` whose heads from `pred` on all have stamps above `st`.
+    fn walk_target(&mut self, h: HeadRef, pred: HeadRef, st: crate::id::Stamp) -> (HeadRef, Option<HeadRef>) {
+        let start = self.left_section(h);
+        let Some(s) = start else {
+            return (pred, start);
+        };
+        if s == pred {
+            return (pred, start);
+        }
+        let sn = self.walk_node(s);
+        let pn = self.walk_node(pred);
+        if pn.depth >= sn.depth || self.walk_ancestor(s, pn.depth) != pred {
+            return (pred, start);
+        }
+        let top = pn.depth + 1;
+        let young = |d: &Doc, at: u32| -> bool {
+            let v = d.walk_ancestor(s, at);
+            d.walk_min(v, top).is_some_and(|m| m > st)
+        };
+        if young(self, sn.depth) {
+            return (s, start);
+        }
+        if !young(self, top) {
+            return (pred, start);
+        }
+        // (The deepest depth whose heads from the top on are all younger than the link: between
+        // `lo`, which is, and `hi`, which is not.)
+        let (mut lo, mut hi) = (top, sn.depth);
+        while hi - lo > 1 {
+            let mid = lo + (hi - lo) / 2;
+            if young(self, mid) {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        (self.walk_ancestor(s, lo), start)
+    }
+
+    /// Head `h` was made in section `cut`: the sections of the walk forest whose `left` it took go,
+    /// each with the sections under it, and every follower whose walk starts at one of them, or whose
+    /// own `left` it took, is to be walked again. Nothing else changes a walk: a walk reads the
+    /// sections that hold elements, the list's order and the `Head`s' fields, never a key, a register,
+    /// a deletion or whether an insertion is on.
+    fn walk_cut(&mut self, cut: Option<HeadRef>, h: HeadRef) {
+        if self.sections.walk_kids.is_empty() && self.sections.walk_starts.is_empty() {
+            return;
+        }
+        // A head made while followers of an earlier one wait to be walked again (a transaction or an
+        // import that makes several): the earlier cut left sections out of the forest, and its
+        // followers' walks through them are not where this cut can find them. Every waiting follower,
+        // and every one this cut gives, is then walked again for its target.
+        if !self.sections.walk_dirty.is_empty() {
+            self.sections.walk_all_retarget = true;
+        }
+        // (FORMAT 4, fifth revision: what the new head took, read by what it took and moved at once;
+        // the fourth revision read every head noted under `cut`, for every head made there, and left
+        // the followers it took noted under `cut` until the settle: a transaction or an import that
+        // makes many heads in the section many walks start at read them all for each.)
+        let gone: Vec<HeadRef> = self
+            .walk_taken(true, cut, h)
+            .into_iter()
+            .flat_map(|(_, set)| set.into_iter())
+            .collect();
+        let mut moved: Vec<HeadRef> = Vec::new();
+        {
+            // The followers whose `left` the new head took start at it now: their group is noted
+            // under it at once, as a whole (their `Follow::start` is noted again at the settle). A
+            // group's followers are given to be walked again the first time a head takes it since
+            // the settle, and not read again by the next head that takes it (each one is in
+            // `walk_dirty` then, and every waiting follower is walked again for its target).
+            // When the part of `cut` before `h` has fewer pieces than
+            // `h`'s section (the two read in turns, so this costs the smaller), the map of `cut` is
+            // taken whole and the groups of that part are put back: a head made costs the smaller
+            // side of its cut, and the followers of a map are given once a settle.
+            let epoch = self.sections.walk_epoch + 1;
+            if let Some(kept) = self.walk_kept_before(cut, h) {
+                let mut m = self.sections.walk_starts.remove(&cut).expect("noted");
+                let mut back = ByLeft { marked: m.marked, ..ByLeft::default() };
+                for k in kept {
+                    if let Some(set) = m.by.remove(&k) {
+                        back.by.insert(k, set);
+                    }
+                }
+                if !back.is_empty() {
+                    self.sections.walk_starts.insert(cut, back);
+                }
+                if !m.is_empty() {
+                    if m.marked != epoch {
+                        for set in m.by.values() {
+                            moved.extend(set.iter().copied());
+                        }
+                        m.marked = epoch;
+                    }
+                    let to = self.sections.walk_starts.entry(Some(h)).or_default();
+                    if to.is_empty() {
+                        *to = m;
+                    } else {
+                        let mk = to.marked.min(m.marked);
+                        for (e, set) in m.by {
+                            to.by.entry(e).or_default().extend(set);
+                        }
+                        to.marked = mk;
+                    }
+                }
+            }
+            let src_marked = self.sections.walk_starts.get(&cut).is_some_and(|m| m.marked == epoch);
+            for (e, set) in self.walk_taken(false, cut, h) {
+                if !src_marked && self.sections.walk_moved.insert(e) {
+                    moved.extend(set.iter().copied());
+                }
+                let to = self.sections.walk_starts.entry(Some(h)).or_default();
+                let was_empty = to.is_empty();
+                match to.by.get_mut(&e) {
+                    Some(have) => have.extend(set),
+                    None => {
+                        to.by.insert(e, set);
+                    }
+                }
+                if was_empty && src_marked {
+                    to.marked = epoch;
+                } else if !src_marked {
+                    to.marked = 0;
+                }
+            }
+        }
+        let mut forgotten: HashSet<HeadRef> = HashSet::new();
+        for r in gone {
+            self.walk_forget(r, &mut forgotten, &mut moved);
+        }
+        // When the new head was cut from the text of `cut` (its own `left` is there), it is put
+        // between `cut` and the sections whose `left` it took, on every walk through them and on none
+        // other: such a walk keeps its target unless its target is `cut` or under it and its
+        // predecessor is not under it (the run of newer cuts from the predecessor down reached the new
+        // head's place). Otherwise (a head made at the same place at the same time stands between
+        // the new head's `left` and `cut`, or the new head was not cut from text) the walks through
+        // them leave `cut` out, or end at the new head: each is walked again for its target.
+        let between = self.left_section(h) == cut && self.cut_from_text(h);
+        for f in moved {
+            if !self.sections.walk_dirty.insert(f) && self.sections.walk_retarget.contains(&f) {
+                continue;
+            }
+            let retarget = match self.sections.follows.get(&f) {
+                None => true,
+                Some(fo) => {
+                    !between
+                        || ((Some(fo.target) == cut || forgotten.contains(&fo.target))
+                            && !forgotten.contains(&fo.pred))
+                }
+            };
+            if retarget {
+                self.sections.walk_retarget.insert(f);
+            }
+        }
+    }
+
+    /// The elements of `cut`'s map of followers that `cut` keeps after
+    /// head `h` was made in it (those in `cut`'s own text, read from its head to the first head after
+    /// it), when that side is the smaller: the two sides, `cut`'s text and `h`'s section, are read in
+    /// turns, a piece or a group of the map at a time, so this costs the smaller of them. `None` when
+    /// `h`'s section ends first (the read by what `h` took decides, at the cost of that side).
+    fn walk_kept_before(&self, cut: Option<HeadRef>, h: HeadRef) -> Option<Vec<(u32, u64)>> {
+        let noted = self.sections.walk_starts.get(&cut)?;
+        if noted.by.contains_key(&NO_LEFT) {
+            return None;
+        }
+        let mut pc = match cut {
+            Some(c) => {
+                let (l, k) = self.locate(c.0, c.1)?;
+                (l, k + 1)
+            }
+            None => (self.rope.first(), 0),
+        };
+        // (Second fix of the sketch: a follower whose `left` is `cut`'s head itself starts at `cut`.)
+        let mut kept = Vec::new();
+        if let Some(c) = cut
+            && noted.by.contains_key(&c)
+        {
+            kept.push(c);
+        }
+        let (sl, sk) = self.locate(h.0, h.1)?;
+        let mut sc = (sl, sk + 1);
+        // Each side: the rest of the piece being read, as (peer, next counter, end).
+        let mut bcur: Option<(u32, u64, u64)> = None;
+        let mut acur: Option<(u32, u64, u64)> = None;
+        let (mut bspent, mut aspent) = (0usize, 0usize);
+        loop {
+            if bspent <= aspent {
+                bspent += 1;
+                if let Some((q, from, end)) = bcur {
+                    if let Some((&k, _)) = noted.by.range((q, from)..(q, end)).next() {
+                        kept.push(k);
+                        bcur = Some((q, k.1 + 1, end));
+                        continue;
+                    }
+                    bcur = None;
+                    continue;
+                }
+                match self.walk_next_piece(&mut pc) {
+                    Some(p) if p.head() => return Some(kept),
+                    Some(p) => bcur = Some((p.peer, p.counter, p.end())),
+                    None => return Some(kept),
+                }
+            } else {
+                aspent += 1;
+                if let Some((q, from, end)) = acur {
+                    if let Some((&k, _)) = noted.by.range((q, from)..(q, end)).next() {
+                        acur = Some((q, k.1 + 1, end));
+                        continue;
+                    }
+                    acur = None;
+                    continue;
+                }
+                match self.walk_next_piece(&mut sc) {
+                    Some(p) if !p.head() => acur = Some((p.peer, p.counter, p.end())),
+                    _ => return None,
+                }
+            }
+        }
+    }
+
+    /// The piece at a cursor of the rope (leaf, index), the cursor moved past it.
+    fn walk_next_piece(&self, at: &mut (u32, usize)) -> Option<crate::rope::Piece> {
+        loop {
+            let ps = &self.rope.leaves[at.0 as usize].pieces;
+            if at.1 < ps.len() {
+                let p = ps[at.1];
+                at.1 += 1;
+                return Some(p);
+            }
+            at.0 = self.rope.next(at.0)?;
+            at.1 = 0;
+        }
+    }
+
+    /// The section that holds head `h`'s `left` now, when that is not `noted`.
+    fn left_section_if_moved(&self, h: HeadRef, noted: Option<HeadRef>) -> Option<Option<HeadRef>> {
+        let now = self.left_section(h);
+        (now != noted).then_some(now)
+    }
+
+    /// The element head `h`'s `Head` names as its `left`, as `ByLeft` keys it (`NO_LEFT`: none).
+    pub(crate) fn head_left_elem(&self, h: HeadRef) -> (u32, u64) {
+        let Some(rec) = self.log.find(h.0, h.1) else {
+            return NO_LEFT;
+        };
+        match &self.log.get(rec).body {
+            Body::Embed { left: Some(l), .. } => match self.known_peer(l.peer) {
+                Some(q) => (q, l.counter),
+                None => NO_LEFT,
+            },
+            _ => NO_LEFT,
+        }
+    }
+
+    /// FORMAT 4 (fifth revision): head `h` was just made in section `cut`: takes out of `cut`'s
+    /// heads by left (`kids`: the forest's nodes; else the followers' starts) those whose element
+    /// `h`'s section holds now, each with its element. They are found by the pieces `h`'s section
+    /// took, a range of the map each, or by the elements noted, each asked which section holds it,
+    /// whichever are fewer: so a head made costs what it takes (a head that takes nothing, made in
+    /// the section many walks start at, costs nothing).
+    fn walk_taken(&mut self, kids: bool, cut: Option<HeadRef>, h: HeadRef) -> Vec<((u32, u64), HashSet<HeadRef>)> {
+        let idx = if kids { &self.sections.walk_kids } else { &self.sections.walk_starts };
+        let Some(noted) = idx.get(&cut) else {
+            return Vec::new();
+        };
+        let groups = noted.by.len();
+        // The pieces of `h`'s section (after its head, up to the next head), at most `groups + 1`.
+        let mut pieces: Vec<(u32, u64, u64)> = Vec::new();
+        let mut more = false;
+        if let Some((mut leaf, mut i)) = self.locate(h.0, h.1) {
+            i += 1;
+            'walk: loop {
+                let ps = &self.rope.leaves[leaf as usize].pieces;
+                while i < ps.len() {
+                    let p = &ps[i];
+                    if p.head() {
+                        break 'walk;
+                    }
+                    if pieces.len() > groups {
+                        more = true;
+                        break 'walk;
+                    }
+                    pieces.push((p.peer, p.counter, p.end()));
+                    i += 1;
+                }
+                match self.rope.next(leaf) {
+                    Some(n) => {
+                        leaf = n;
+                        i = 0;
+                    }
+                    None => break,
+                }
+            }
+        }
+        let keys: Vec<(u32, u64)> = if !more {
+            let mut ks = Vec::new();
+            for (q, a, b) in pieces {
+                ks.extend(noted.by.range((q, a)..(q, b)).map(|(k, _)| *k));
+            }
+            ks
+        } else {
+            noted
+                .by
+                .keys()
+                .copied()
+                .filter(|&k| {
+                    k != NO_LEFT
+                        && self
+                            .locate(k.0, k.1)
+                            .is_some_and(|at| self.section_of_piece(at) == Some(h))
+                })
+                .collect()
+        };
+        if keys.is_empty() {
+            return Vec::new();
+        }
+        let idx = if kids { &mut self.sections.walk_kids } else { &mut self.sections.walk_starts };
+        let noted = idx.get_mut(&cut).expect("noted");
+        let mut out = Vec::with_capacity(keys.len());
+        for k in keys {
+            if let Some(set) = noted.by.remove(&k) {
+                out.push((k, set));
+            }
+        }
+        if noted.is_empty() {
+            idx.remove(&cut);
+        }
+        out
+    }
+
+    /// Forgets section `r` of the walk forest and every section under it (each noted in
+    /// `forgotten`); the followers whose walks start there are given (`starts`).
+    fn walk_forget(&mut self, r: HeadRef, forgotten: &mut HashSet<HeadRef>, starts: &mut Vec<HeadRef>) {
+        let mut stack = vec![r];
+        while let Some(v) = stack.pop() {
+            let Some(n) = self.sections.walk.remove(&v) else {
+                continue;
+            };
+            forgotten.insert(v);
+            if n.cut {
+                let e = self.head_left_elem(v);
+                if let Some(set) = self.sections.walk_kids.get_mut(&n.left) {
+                    set.remove(e, v);
+                    if set.is_empty() {
+                        self.sections.walk_kids.remove(&n.left);
+                    }
+                }
+            }
+            if let Some(ks) = self.sections.walk_kids.get(&Some(v)) {
+                stack.extend(ks.heads());
+            }
+            if let Some(fs) = self.sections.walk_starts.get(&Some(v)) {
+                starts.extend(fs.heads());
+            }
+        }
+    }
+
+    /// Holds the walk forest against the document: every node as it would be computed now, its
+    /// parent in the forest, `walk_kids` and `walk_starts` as noted, every follower's start where it
+    /// is (so a head made that changes a walk finds the followers to walk again).
+    fn check_walk_forest(&self) -> Result<(), String> {
+        let mut kids: HashMap<Option<HeadRef>, HashSet<HeadRef>> = HashMap::new();
+        for (&v, n) in &self.sections.walk {
+            let (up, left, cut) = self.walk_step(v);
+            if cut {
+                kids.entry(left).or_default().insert(v);
+            }
+            // (A parent left out of the forest only where the walk was cut short, which a document
+            // that is what it must be never needs.)
+            let up_noted = match up {
+                Some(p) if self.sections.walk.contains_key(&p) => Some(p),
+                _ => None,
+            };
+            let st = self.head_stamp(v);
+            let want = match up_noted {
+                None => WalkNode {
+                    up: None,
+                    left,
+                    cut,
+                    depth: 0,
+                    jump: v,
+                    jmin: None,
+                },
+                Some(p) => self.walk_child(p, &self.sections.walk[&p], left, cut, st),
+            };
+            if *n != want {
+                return Err(format!("walk node {}@{}: {:?} noted, {:?} computed", v.1, v.0, n, want));
+            }
+        }
+        let flat = |m: &HashMap<Option<HeadRef>, ByLeft>| -> Result<HashMap<Option<HeadRef>, HashSet<HeadRef>>, String> {
+            let mut out: HashMap<Option<HeadRef>, HashSet<HeadRef>> = HashMap::new();
+            for (k, b) in m {
+                if b.is_empty() {
+                    return Err("an empty set of heads by left is noted".into());
+                }
+                for (e, set) in &b.by {
+                    for &x in set {
+                        if *e != self.head_left_elem(x) {
+                            return Err(format!("{}@{} is noted under another element than its left", x.1, x.0));
+                        }
+                        out.entry(*k).or_default().insert(x);
+                    }
+                }
+            }
+            Ok(out)
+        };
+        if kids != flat(&self.sections.walk_kids)? {
+            return Err("the walk forest's sections by left are not the ones noted".into());
+        }
+        let mut starts: HashMap<Option<HeadRef>, HashSet<HeadRef>> = HashMap::new();
+        for (&h, f) in &self.sections.follows {
+            if f.start != self.left_section(h) {
+                return Err(format!("follower {}@{}: its start is stale", h.1, h.0));
+            }
+            starts.entry(f.start).or_default().insert(h);
+            if let Some(s) = f.start
+                && s != f.pred
+                && !self.sections.walk.contains_key(&s)
+            {
+                return Err(format!("follower {}@{}: its walk is not in the forest", h.1, h.0));
+            }
+        }
+        if starts != flat(&self.sections.walk_starts)? {
+            return Err("the followers by start are not the ones noted".into());
+        }
+        Ok(())
+    }
+
+    // ----- FORMAT 4: what a writer does -----------------------------------------------------
+
+    /// Whether a writer links head `h` to `p` in a move that names `p` right before it: `h` is
+    /// hidden, after `p` in the list, and shown after `p` with no visible head between.
+    pub(crate) fn links_as_seen(&self, p: Id, h: Id) -> bool {
+        let (Some(pq), Some(hq)) = (self.known_peer(p.peer), self.known_peer(h.peer)) else {
+            return false;
+        };
+        let (pr, hr) = ((pq, p.counter), (hq, h.counter));
+        if self.head_visible(hr) || !self.list_before(pr, hr) {
+            return false;
+        }
+        let mut cur = p;
+        loop {
+            match self.next_section(Some(cur)) {
+                Some(n) if n == h => return true,
+                Some(n) => {
+                    let Some(nq) = self.known_peer(n.peer) else {
+                        return false;
+                    };
+                    if self.head_visible((nq, n.counter)) {
+                        return false;
+                    }
+                    cur = n;
+                }
+                None => return false,
+            }
+        }
+    }
+
+    /// The sections a writer's move of `named` takes, and the undone splits it pins: `named`,
+    /// and every undone split whose key is derived from a section taken (with no write of its key
+    /// and following nothing), which goes with the move when it is shown in the paragraph of the
+    /// section it was cut from, and is pinned (the second list) when it is shown in another.
+    fn taken_by_move(&self, named: &HashSet<HeadRef>) -> (HashSet<HeadRef>, Vec<HeadRef>) {
+        let mut set = named.clone();
+        let mut pins: Vec<HeadRef> = Vec::new();
+        if self.sections.off_cut.is_empty() {
+            return (set, pins);
+        }
+        loop {
+            let mut more = false;
+            // (A section that follows one the move takes and that the move does not name is
+            // released by it and stays, or is pinned: it takes no undone split with it.)
+            let mut near: Vec<HeadRef> = Vec::new();
+            for &x in set.iter() {
+                for c in self.cut_chain(Some(x)) {
+                    near.extend(self.off_cut_left_in(c));
+                }
+            }
+            for d in near {
+                if set.contains(&d)
+                    || pins.contains(&d)
+                    || !self.derived_head(d)
+                    || self.sections.follows.contains_key(&d)
+                {
+                    continue;
+                }
+                if self
+                    .reg_state(&RegKey::Place {
+                        peer: d.0,
+                        counter: d.1,
+                    })
+                    .1
+                    .is_some()
+                {
+                    continue;
+                }
+                if let Some(o) = self.origin_section(d).filter(|o| set.contains(o)) {
+                    more = true;
+                    // An undone split shown in another paragraph than the one it was cut from (a
+                    // section was made between them) stays where it is shown: pinned, it takes
+                    // nothing with it. Any other goes with the move.
+                    if !named.contains(&d) && self.paragraph_of(d) != self.paragraph_of(o) {
+                        pins.push(d);
+                    } else {
+                        set.insert(d);
+                    }
+                }
+            }
+            if !more {
+                break;
+            }
+        }
+        (set, pins)
+    }
+
+    /// The sections whose key the key of `x` decides: those that follow it (`x` their target) and
+    /// the undone splits derived from it (no write of their key, following nothing).
+    fn keys_decided_by(&self, x: HeadRef) -> Vec<HeadRef> {
+        let mut out: Vec<HeadRef> = Vec::new();
+        if let Some(fs) = self.sections.followed_by.get(&x) {
+            out.extend(fs.iter().copied());
+        }
+        if !self.sections.off_cut.is_empty() {
+            for c in self.cut_chain(Some(x)) {
+                for d in self.off_cut_left_in(c) {
+                    if self.derived_head(d)
+                        && !self.sections.follows.contains_key(&d)
+                        && self.reg_state(&RegKey::Place { peer: d.0, counter: d.1 }).1.is_none()
+                        && self.origin_section(d) == Some(x)
+                    {
+                        out.push(d);
+                    }
+                }
+            }
+        }
+        out.sort_unstable();
+        out.dedup();
+        out
+    }
+
+    /// The sections that follow a section a writer's move of `named` takes (that section their
+    /// target) and that it does not name.
+    pub(crate) fn followers_left_by_move(&self, named: &[Id]) -> Vec<Id> {
+        if self.sections.followed_by.is_empty() {
+            return Vec::new();
+        }
+        let named: HashSet<HeadRef> = named
+            .iter()
+            .filter_map(|h| Some((self.known_peer(h.peer)?, h.counter)))
+            .collect();
+        let (set, _) = self.taken_by_move(&named);
+        let mut left: Vec<HeadRef> = Vec::new();
+        for t in &set {
+            if let Some(fs) = self.sections.followed_by.get(t) {
+                left.extend(fs.iter().copied().filter(|f| !named.contains(f)));
+            }
+        }
+        left.sort_unstable();
+        left.dedup();
+        left.into_iter().map(|f| Id::new(self.peers[f.0 as usize], f.1)).collect()
+    }
+
+    /// The heads a writer's move of `named` pins first, in the order shown, the last first, each
+    /// with whether it follows (`true`: its pin releases its links). An undone split whose key is
+    /// derived from a section the move takes (one of `named`, or an undone split derived from one,
+    /// which goes with it too) and that is shown in another paragraph than the section it was cut
+    /// from; and a section that follows a section the move takes (that section its target), that
+    /// the move does not name and that is shown in another paragraph than that section, with every
+    /// section that follows it, and so on. A follower the move names goes with it; one it does not
+    /// name and that is shown in the moved paragraph is released by it (`links_of_move`).
+    pub(crate) fn followers_to_pin(&self, named: &[Id]) -> Vec<(Id, bool)> {
+        let pin_followers = !self.sections.followed_by.is_empty();
+        if !pin_followers && self.sections.off_cut.is_empty() {
+            return Vec::new();
+        }
+        let named: HashSet<HeadRef> = named
+            .iter()
+            .filter_map(|h| Some((self.known_peer(h.peer)?, h.counter)))
+            .collect();
+        let (set, split_pins) = self.taken_by_move(&named);
+        // The roots: the undone splits shown in another paragraph than the section they were cut
+        // from, and the sections that follow a section the move takes (a link in force, that
+        // section their target), that the move does not name and that are shown in another
+        // paragraph than that section.
+        let mut roots: Vec<HeadRef> = split_pins;
+        if pin_followers {
+            let mut ts: Vec<HeadRef> = set.iter().copied().collect();
+            ts.sort_unstable();
+            for t in ts {
+                let Some(fs) = self.sections.followed_by.get(&t) else {
+                    continue;
+                };
+                let mut fs: Vec<HeadRef> = fs.iter().copied().collect();
+                fs.sort_unstable();
+                for f in fs {
+                    if !named.contains(&f) && self.paragraph_of(f) != self.paragraph_of(t) {
+                        roots.push(f);
+                    }
+                }
+            }
+        }
+        // Each root stays where it is shown, and so does every section whose key it decides (its
+        // followers and the undone splits derived from it), and so on: each pinned where it is
+        // shown, so none of them takes a key derived from a pinned one and passes a section shown
+        // between. A pinned section that follows is released by its pin.
+        let mut pinned: HashSet<HeadRef> = HashSet::new();
+        let mut pins: Vec<HeadRef> = Vec::new();
+        let mut work: Vec<HeadRef> = roots;
+        work.reverse();
+        while let Some(x) = work.pop() {
+            if named.contains(&x) || set.contains(&x) || !pinned.insert(x) {
+                continue;
+            }
+            pins.push(x);
+            work.extend(self.keys_decided_by(x));
+        }
+        pins.sort_by(|a, b| self.cmp_sections(Some(*b), Some(*a)));
+        pins.into_iter()
+            .map(|h| (Id::new(self.peers[h.0 as usize], h.1), self.sections.follows.contains_key(&h)))
+            .collect()
+    }
+
+}
+

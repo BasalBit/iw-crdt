@@ -18,7 +18,7 @@ use std::sync::Arc;
 
 use crate::changes::Change;
 use crate::doc::{Doc, pairs_get};
-use crate::id::{Id, Stamp};
+use crate::id::{Id, PeerId, Stamp};
 use crate::op::{Body, Op, Write, no_str};
 use crate::value::Value;
 
@@ -54,6 +54,22 @@ pub(crate) struct Reg {
     /// The write with the largest stamp (its place in `writes`), standing or not: what
     /// is shown, unless it does not stand.
     top: u32,
+    /// Only once a yielding choice was integrated (a field's): how many of its writes yield, and
+    /// for each peer the largest counter of its writes that do not (choices and backs, standing
+    /// or not, never lowered: a superset of the firm writes, so "no write of it that a yielding
+    /// choice had not integrated" is enough to know the choice is not overridden). `None`: every
+    /// read and every decision is the one of a register without yielding writes.
+    yields: Option<Box<Yields>>,
+}
+
+/// What a register with yielding writes keeps beside them (`Reg::yields`).
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Yields {
+    count: u32,
+    plain_max: Vec<(PeerId, u64)>,
+    /// For each peer, its last yielding write in the register that is not void (its place in the
+    /// log), sorted by peer: what its next one is held to.
+    last: Vec<(PeerId, u32)>,
 }
 
 impl Default for Reg {
@@ -61,7 +77,16 @@ impl Default for Reg {
         Reg {
             writes: Vec::new(),
             top: NONE,
+            yields: None,
         }
+    }
+}
+
+/// Raises `v`'s entry of `peer` to `c` at least (sorted by peer).
+fn raise(v: &mut Vec<(PeerId, u64)>, peer: PeerId, c: u64) {
+    match v.binary_search_by_key(&peer, |x| x.0) {
+        Ok(i) => v[i].1 = v[i].1.max(c),
+        Err(i) => v.insert(i, (peer, c)),
     }
 }
 
@@ -194,13 +219,195 @@ impl Doc {
 
     /// Whether the write at `rec` of register `k` is a choice.
     fn is_choice(&self, rec: u32, k: Option<&RegKey>) -> bool {
-        matches!(self.write_of(rec, k), Some(Write::Choice(_)))
+        matches!(
+            self.write_of(rec, k),
+            Some(Write::Choice(_) | Write::Yielding { .. })
+        )
+    }
+
+    /// Whether the write `id` counts as on, this peer's counters `off` taken as off and `on` as
+    /// on (a group whose undo or redo is being decided), every other by its undo count.
+    fn on_as(&self, id: Id, off: &[u64], on: &[u64]) -> bool {
+        if id.peer == self.peer {
+            if off.contains(&id.counter) {
+                return false;
+            }
+            if on.contains(&id.counter) {
+                return true;
+            }
+        }
+        !self.is_off(id)
+    }
+
+    /// Whether write `rec` of register `r` is firm and stands, this peer's counters `off` taken as
+    /// off and `on` as on: a choice that does not yield, or a back that stands whose value comes
+    /// from such a choice or from what the register was before any write. (What a yielding choice
+    /// yields to; it depends on undo counts alone.)
+    fn firm_stands_as(&self, k: Option<&RegKey>, r: &Reg, rec: u32, off: &[u64], on: &[u64]) -> bool {
+        if !self.on_as(self.write_id(rec, k), off, on) {
+            return false;
+        }
+        match self.write_of(rec, k) {
+            Some(Write::Choice(_)) | Some(Write::Back { of: None, .. }) => true,
+            Some(Write::Back { of: Some(id), .. }) => {
+                self.choice_rec(k, r, *id)
+                    .is_some_and(|c| matches!(self.write_of(c, k), Some(Write::Choice(_))))
+                    && self.on_as(*id, off, on)
+            }
+            _ => false,
+        }
+    }
+
+    /// The firm writes of `r` that stand, as their peers and the largest counter of each, sorted
+    /// by peer (`ignore`: this peer's counters taken as withdrawn, a group whose undo is being
+    /// decided, and a back of one of them with it). What decides every yielding choice of the
+    /// register: O(its writes).
+    fn firm_summary(&self, k: Option<&RegKey>, r: &Reg, ignore: &[u64]) -> Vec<(PeerId, u64)> {
+        self.firm_summary_as(k, r, ignore, &[])
+    }
+
+    /// As [`firm_summary`](Doc::firm_summary), this peer's counters `off` taken as off and `on`
+    /// as on.
+    fn firm_summary_as(&self, k: Option<&RegKey>, r: &Reg, off: &[u64], on: &[u64]) -> Vec<(PeerId, u64)> {
+        let mut out: Vec<(PeerId, u64)> = Vec::new();
+        for &f in &r.writes {
+            if !self.firm_stands_as(k, r, f, off, on) {
+                continue;
+            }
+            let id = self.write_id(f, k);
+            match out.binary_search_by_key(&id.peer, |x| x.0) {
+                Ok(i) => out[i].1 = out[i].1.max(id.counter),
+                Err(i) => out.insert(i, (id.peer, id.counter)),
+            }
+        }
+        out
+    }
+
+    /// Whether the yielding choice at `rec` yields to a firm write of `firm` (a
+    /// [`firm_summary`](Doc::firm_summary)) that its writer had not integrated: of its own peer
+    /// after it, of another at or past what its version says. O(its version). False for any other
+    /// write.
+    fn yields_to(&self, k: Option<&RegKey>, rec: u32, firm: &[(PeerId, u64)]) -> bool {
+        let Some(Write::Yielding { seen, .. }) = self.write_of(rec, k) else {
+            return false;
+        };
+        // (A void one never stands.)
+        if self.is_void(rec) {
+            return true;
+        }
+        let me = self.log.get(rec).id;
+        // (By binary search: the count decides at once for a choice whose writer had seen fewer
+        // peers than wrote firmly.)
+        let others = firm.len() - usize::from(firm.binary_search_by_key(&me.peer, |x| x.0).is_ok());
+        // (A peer of `firm` that `seen` does not name: it had none of it.)
+        if others > seen.len() {
+            return true;
+        }
+        firm.iter().any(|&(p, m)| {
+            if p == me.peer {
+                m > me.counter
+            } else {
+                m >= crate::op::vv_get(seen, p)
+            }
+        })
+    }
+
+    /// Whether the yielding write at `rec` is void (FORMAT.md, "Registers").
+    fn is_void(&self, rec: u32) -> bool {
+        !self.void_yields.is_empty() && self.void_yields.binary_search(&rec).is_ok()
+    }
+
+    /// Whether the yielding write at `rec`, about to join register `r`, is void: the last yielding
+    /// write of its peer in `r` that is not void has a Lamport time larger than its own, or a version
+    /// that gives some peer more than its own does. O(the new version). Never for an honest writer,
+    /// whose clock and version only grow.
+    fn yield_void(&self, r: Option<&Reg>, rec: u32) -> bool {
+        let Some(y) = r.and_then(|r| r.yields.as_ref()) else {
+            return false;
+        };
+        let op = self.log.get(rec);
+        let Ok(i) = y.last.binary_search_by_key(&op.id.peer, |x| x.0) else {
+            return false;
+        };
+        let prev = y.last[i].1;
+        if self.log.get(prev).lamport > op.lamport {
+            return true;
+        }
+        let (Some(Write::Yielding { seen: was, .. }), Some(Write::Yielding { seen, .. })) =
+            (self.write_of(prev, None), self.write_of(rec, None))
+        else {
+            return false;
+        };
+        // (Both sorted by peer: one walk, ending at the first peer the earlier one gives more
+        // than the new one does; every peer before it is named by both, so the walk is no longer
+        // than the new version.)
+        let mut j = 0;
+        for &(p, c) in was.iter() {
+            while j < seen.len() && seen[j].0 < p {
+                j += 1;
+            }
+            if j == seen.len() || seen[j].0 != p || seen[j].1 < c {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Whether the yielding choice at `rec` yields (as [`yields_to`](Doc::yields_to), the
+    /// summary made for it).
+    fn yielded(&self, k: Option<&RegKey>, r: &Reg, rec: u32, ignore: &[u64]) -> bool {
+        if !matches!(self.write_of(rec, k), Some(Write::Yielding { .. })) {
+            return false;
+        }
+        // (No write that does not yield and that its writer had not integrated: nothing can
+        // override it. O(the peers of the register).)
+        if let Some(y) = &r.yields
+            && !self.yields_to(k, rec, &y.plain_max)
+        {
+            return false;
+        }
+        self.yields_to(k, rec, &self.firm_summary(k, r, ignore))
+    }
+
+    /// The firm summary of `r` when it has yielding writes (empty otherwise: then every
+    /// choice is in force exactly when it is not withdrawn, today's rule).
+    fn summary_if_yields(&self, k: Option<&RegKey>, r: &Reg, ignore: &[u64]) -> Vec<(PeerId, u64)> {
+        if r.yields.is_none() {
+            return Vec::new();
+        }
+        self.firm_summary(k, r, ignore)
+    }
+
+    /// Whether choice `rec` of `r` is in force: not withdrawn, and not yielded.
+    fn in_force(&self, k: Option<&RegKey>, r: &Reg, rec: u32, ignore: &[u64]) -> bool {
+        !self.is_off(self.write_id(rec, k)) && !self.yielded(k, r, rec, ignore)
+    }
+
+    /// As [`in_force`](Doc::in_force) with the register's firm summary made once.
+    fn in_force_with(&self, k: Option<&RegKey>, rec: u32, firm: &[(PeerId, u64)]) -> bool {
+        !self.is_off(self.write_id(rec, k)) && !self.yields_to(k, rec, firm)
+    }
+
+    /// As [`write_stands`](Doc::write_stands) with the register's firm summary made once.
+    fn stands_with(&self, k: Option<&RegKey>, r: &Reg, rec: u32, firm: &[(PeerId, u64)]) -> bool {
+        if self.is_off(self.write_id(rec, k)) {
+            return false;
+        }
+        match self.write_of(rec, k) {
+            Some(Write::Choice(_)) => true,
+            Some(Write::Yielding { .. }) => !self.yields_to(k, rec, firm),
+            Some(Write::Back { of: None, .. }) => true,
+            Some(Write::Back { of: Some(id), .. }) => self
+                .choice_rec(k, r, *id)
+                .is_some_and(|c| self.in_force_with(k, c, firm)),
+            None => false,
+        }
     }
 
     /// The choice the value of the write at `rec` comes from.
     fn source_of(&self, rec: u32, k: Option<&RegKey>) -> Option<Id> {
         match self.write_of(rec, k)? {
-            Write::Choice(_) => Some(self.write_id(rec, k)),
+            Write::Choice(_) | Write::Yielding { .. } => Some(self.write_id(rec, k)),
             Write::Back { of, .. } => *of,
         }
     }
@@ -243,10 +450,11 @@ impl Doc {
         }
         match self.write_of(rec, k) {
             Some(Write::Choice(_)) => true,
+            Some(Write::Yielding { .. }) => !self.yielded(k, r, rec, &[]),
             Some(Write::Back { of: None, .. }) => true,
-            Some(Write::Back { of: Some(id), .. }) => {
-                self.choice_rec(k, r, *id).is_some() && !self.is_off(*id)
-            }
+            Some(Write::Back { of: Some(id), .. }) => self
+                .choice_rec(k, r, *id)
+                .is_some_and(|c| self.in_force(k, r, c, &[])),
             None => false,
         }
     }
@@ -258,11 +466,148 @@ impl Doc {
         if self.write_stands(k, r, top) {
             return Some(top);
         }
+        if r.yields.is_some() {
+            return self.shown_rec_by_writer(k, r, &self.firm_summary(k, r, &[]));
+        }
         r.writes
             .iter()
             .copied()
             .filter(|&rec| self.write_stands(k, r, rec))
             .max_by_key(|&rec| self.log.get(rec).stamp())
+    }
+
+    /// [`shown_rec`](Doc::shown_rec)'s scan of a register with yielding writes, in O(its writes +
+    /// its yielding writers x their versions). A void one never stands. Of a writer's others, a
+    /// later one had integrated at least what an earlier one had, has a larger Lamport time and
+    /// is followed by fewer of its writer's own writes (the rule of void writes makes that so,
+    /// whatever the input), so those that are on are overridden by a prefix of them by counter:
+    /// of each writer only the last that is on is judged; it stands exactly when one of them
+    /// does, and then its stamp is their largest. Every other write is judged as it is (a back of
+    /// a yielding choice by its choice).
+    fn shown_rec_by_writer(&self, k: Option<&RegKey>, r: &Reg, firm: &[(PeerId, u64)]) -> Option<u32> {
+        let mut best: Option<(Stamp, u32)> = None;
+        let take = |best: &mut Option<(Stamp, u32)>, rec: u32| {
+            let s = self.log.get(rec).stamp();
+            if best.is_none_or(|b| s > b.0) {
+                *best = Some((s, rec));
+            }
+        };
+        let mut last: Vec<(PeerId, u64, u32)> = Vec::new();
+        for &rec in &r.writes {
+            if matches!(self.write_of(rec, k), Some(Write::Yielding { .. })) {
+                let id = self.write_id(rec, k);
+                if self.is_off(id) || self.is_void(rec) {
+                    continue;
+                }
+                match last.binary_search_by_key(&id.peer, |x| x.0) {
+                    Ok(i) if last[i].1 < id.counter => last[i] = (id.peer, id.counter, rec),
+                    Ok(_) => {}
+                    Err(i) => last.insert(i, (id.peer, id.counter, rec)),
+                }
+            } else if self.stands_with(k, r, rec, firm) {
+                take(&mut best, rec);
+            }
+        }
+        for (_, _, rec) in last {
+            if !self.yields_to(k, rec, firm) {
+                take(&mut best, rec);
+            }
+        }
+        best.map(|b| b.1)
+    }
+
+    /// Whether write `rec` of `r` would stand, this peer's counters `off` taken as off and `on` as
+    /// on (`firm`: [`firm_summary_as`](Doc::firm_summary_as) with the same sets).
+    fn stands_as(
+        &self,
+        k: Option<&RegKey>,
+        r: &Reg,
+        rec: u32,
+        firm: &[(PeerId, u64)],
+        off: &[u64],
+        on: &[u64],
+    ) -> bool {
+        if !self.on_as(self.write_id(rec, k), off, on) {
+            return false;
+        }
+        match self.write_of(rec, k) {
+            Some(Write::Choice(_)) | Some(Write::Back { of: None, .. }) => true,
+            Some(Write::Yielding { .. }) => !self.yields_to(k, rec, firm),
+            Some(Write::Back { of: Some(id), .. }) => self
+                .choice_rec(k, r, *id)
+                .is_some_and(|c| self.on_as(*id, off, on) && !self.yields_to(k, c, firm)),
+            None => false,
+        }
+    }
+
+    /// What register `k` shows by the rule now, this peer's counters `off` taken as off and `on`
+    /// as on, no back written: what an undo of a group leaves it showing (`off`: the group's
+    /// choices), or a redo (`on`). O(its writes).
+    pub(crate) fn shown_as(&self, k: &RegKey, off: &[u64], on: &[u64]) -> Shown {
+        let Some(r) = self.reg(k) else {
+            return (self.initial(k).cloned(), None);
+        };
+        let kk = Some(k);
+        let firm = self.firm_summary_as(kk, r, off, on);
+        let best = r
+            .writes
+            .iter()
+            .copied()
+            .filter(|&rec| self.stands_as(kk, r, rec, &firm, off, on))
+            .max_by_key(|&rec| self.log.get(rec).stamp());
+        match best {
+            Some(rec) => {
+                let source = self.source_of(rec, kk);
+                let value = match k {
+                    RegKey::Place { .. } => source.and_then(|c| self.chosen(c, k)),
+                    _ => self.write_of(rec, kk).and_then(|w| w.value()).cloned(),
+                };
+                (value, source)
+            }
+            None => (self.initial(k).cloned(), None),
+        }
+    }
+
+    /// What a group's own choices (`ops`) give register `k` once they are on again, by the rule
+    /// now: the latest of them that would stand, with its stamp (`None`: each yields to a firm
+    /// write its writer had not integrated).
+    fn group_shows(&self, k: &RegKey, r: &Reg, ops: &[u64]) -> Option<(Shown, Stamp)> {
+        let kk = Some(k);
+        let firm = self.firm_summary_as(kk, r, &[], ops);
+        ops.iter()
+            .filter_map(|&c| {
+                let rec = self.log.find(self.me, c)?;
+                (r.writes.binary_search(&rec).is_ok()
+                    && self.is_choice(rec, kk)
+                    && self.stands_as(kk, r, rec, &firm, &[], ops))
+                .then(|| (self.log.get(rec).stamp(), self.write_id(rec, kk)))
+            })
+            .max_by_key(|x| x.0)
+            .map(|(at, id)| ((self.chosen(id, k), Some(id)), at))
+    }
+
+    /// Whether register `k` holds a yielding write (only there does an undo or a redo decide
+    /// otherwise than one of a register without them did).
+    pub(crate) fn has_yields(&self, k: &RegKey) -> bool {
+        self.reg(k).is_some_and(|r| r.yields.is_some())
+    }
+
+    /// Whether choice `id` of register `k` stands now (not withdrawn, and not overridden).
+    pub(crate) fn stands_now(&self, k: &RegKey, id: Id) -> bool {
+        let Some(r) = self.reg(k) else { return false };
+        self.choice_rec(Some(k), r, id)
+            .is_some_and(|c| self.in_force(Some(k), r, c, &[]))
+    }
+
+    /// What an undo of the group of `e` would leave register `e.key` showing, by the rule now: the
+    /// value [`put_back`](Doc::put_back) puts, or, where it leaves the register, what the register
+    /// shows with the group's choices off (in a register with yielding writes a firm choice that
+    /// does not show can still decide what shows, by overriding a yielding one).
+    pub(crate) fn undo_would_show(&self, e: &RegEntry) -> Shown {
+        match self.put_back(e) {
+            PutBack::Put(v) => v,
+            PutBack::Leave => self.shown_as(&e.key, &e.ops, &[]),
+        }
     }
 
     /// The write a register shows (`None`: what it was before any).
@@ -343,7 +688,7 @@ impl Doc {
                 write: match write {
                     Write::Back { of, .. } => Write::Back { value: None, of },
                     // (Moves write the choices of keys, never a register write of its own.)
-                    w @ Write::Choice(_) => w,
+                    w @ (Write::Choice(_) | Write::Yielding { .. }) => w,
                 },
             },
         };
@@ -417,21 +762,63 @@ impl Doc {
     pub(crate) fn integrate_reg(&mut self, rec: u32) {
         let stamp = self.log.get(rec).stamp();
         for key in self.regs_of(rec) {
+            let wid = self.write_id(rec, Some(&key));
+            let yielding = matches!(self.write_of(rec, Some(&key)), Some(Write::Yielding { .. }));
+            // (Void: below the last yielding write of its peer in the register that is not. It never
+            // stands, so it is never what the register shows: it is not the newest for `top`, and
+            // nothing shown changes with it. It is kept among the writes, as a write that does not
+            // stand is.)
+            let void = yielding && self.yield_void(self.reg(&key), rec);
             let top = self
                 .reg(&key)
                 .and_then(|r| r.writes.get(r.top as usize))
                 .map(|t| self.log.get(*t).stamp());
-            let newest = top.is_none_or(|t| stamp > t);
+            let newest = !void && top.is_none_or(|t| stamp > t);
             let first = self.reg(&key).is_none_or(|r| r.writes.is_empty());
-            let was = self.reg_state(&key);
+            let was = (!void).then(|| self.reg_state(&key));
+            // (The first yielding write of a register: what it keeps beside them, from its writes.)
+            let made = (yielding && self.reg(&key).is_none_or(|r| r.yields.is_none())).then(|| {
+                let mut y = Yields::default();
+                for &w in self.reg(&key).map_or(&[][..], |r| &r.writes[..]) {
+                    if !matches!(self.write_of(w, Some(&key)), Some(Write::Yielding { .. })) {
+                        let id = self.write_id(w, Some(&key));
+                        raise(&mut y.plain_max, id.peer, id.counter);
+                    } else {
+                        y.count += 1;
+                    }
+                }
+                Box::new(y)
+            });
             let r = self.reg_mut(&key);
             r.writes.push(rec);
+            if let Some(y) = made {
+                r.yields = Some(y);
+            }
+            if let Some(y) = &mut r.yields {
+                if yielding {
+                    y.count += 1;
+                    if !void {
+                        match y.last.binary_search_by_key(&wid.peer, |x| x.0) {
+                            Ok(i) => y.last[i].1 = rec,
+                            Err(i) => y.last.insert(i, (wid.peer, rec)),
+                        }
+                    }
+                } else {
+                    raise(&mut y.plain_max, wid.peer, wid.counter);
+                }
+            }
+            if void && let Err(i) = self.void_yields.binary_search(&rec) {
+                self.void_yields.insert(i, rec);
+            }
+            let r = self.reg_mut(&key);
             if newest {
                 r.top = r.writes.len() as u32 - 1;
             }
             // (A write that is not the newest shows where the newer ones do not stand. The same
             // value shown by another write is a change too: an editor may read who chose it.)
-            if first || was != self.reg_state(&key) {
+            if let Some(was) = was
+                && (first || was != self.reg_state(&key))
+            {
                 self.reg_changed(&key);
             }
         }
@@ -502,9 +889,45 @@ impl Doc {
         if let RegKey::Place { peer, counter } = key {
             self.section_dirty((*peer, *counter));
         }
+        let popped_yields = self
+            .reg(key)
+            .and_then(|r| r.writes.last())
+            .is_some_and(|&w| matches!(self.write_of(w, Some(key)), Some(Write::Yielding { .. })));
         let mut r = std::mem::take(self.reg_mut(key));
-        r.writes.pop();
+        let popped = r.writes.pop();
+        if popped_yields && let Some(y) = &mut r.yields {
+            // (Its largest counters stay: a superset is enough. None left: none kept.)
+            y.count -= 1;
+            if y.count == 0 {
+                r.yields = None;
+            }
+        }
+        if popped_yields && let Some(w) = popped {
+            if let Ok(i) = self.void_yields.binary_search(&w) {
+                self.void_yields.remove(i);
+            } else if let Some(y) = &mut r.yields {
+                // (It was its peer's last that is not void: the one before it is, if any.)
+                let peer = self.log.get(w).id.peer;
+                if let Ok(i) = y.last.binary_search_by_key(&peer, |x| x.0)
+                    && y.last[i].1 == w
+                {
+                    let before = r.writes.iter().rev().copied().find(|&x| {
+                        self.log.get(x).id.peer == peer
+                            && matches!(self.write_of(x, Some(key)), Some(Write::Yielding { .. }))
+                            && !self.is_void(x)
+                    });
+                    match before {
+                        Some(x) => y.last[i].1 = x,
+                        None => {
+                            y.last.remove(i);
+                        }
+                    }
+                }
+            }
+        }
+        // (A void write is never the newest for `top`: it never stands.)
         r.top = (0..r.writes.len())
+            .filter(|&i| !self.is_void(r.writes[i]))
             .max_by_key(|&i| self.log.get(r.writes[i]).stamp())
             .map_or(NONE, |i| i as u32);
         if !r.writes.is_empty() {
@@ -533,6 +956,7 @@ impl Doc {
             .chain(self.places.values())
         {
             let newest = (0..r.writes.len())
+                .filter(|&i| !self.is_void(r.writes[i]))
                 .max_by_key(|&i| self.log.get(r.writes[i]).stamp())
                 .map_or(NONE, |i| i as u32);
             if r.top != newest {
@@ -540,6 +964,64 @@ impl Doc {
             }
             if r.writes.windows(2).any(|w| w[0] >= w[1]) {
                 return Err("a register's writes are out of order".into());
+            }
+            let n = r
+                .writes
+                .iter()
+                .filter(|&&w| matches!(self.write_of(w, None), Some(Write::Yielding { .. })))
+                .count() as u32;
+            match &r.yields {
+                None if n > 0 => return Err("a register's yielding writes are not counted".into()),
+                Some(y) if y.count != n => {
+                    return Err("a register's yielding writes are counted wrong".into());
+                }
+                Some(y) => {
+                    // (Void writes and the last of each peer, found again in the order of the
+                    // writes.)
+                    let mut last: Vec<(PeerId, u32)> = Vec::new();
+                    for &w in &r.writes {
+                        let Some(Write::Yielding { seen, .. }) = self.write_of(w, None) else {
+                            continue;
+                        };
+                        let op = self.log.get(w);
+                        let at = last.binary_search_by_key(&op.id.peer, |x| x.0);
+                        let void = at.is_ok_and(|i| {
+                            let Some(Write::Yielding { seen: was, .. }) = self.write_of(last[i].1, None) else {
+                                return false;
+                            };
+                            self.log.get(last[i].1).lamport > op.lamport
+                                || was.iter().any(|&(p, c)| crate::op::vv_get(seen, p) < c)
+                        });
+                        if void != self.is_void(w) {
+                            return Err("a register's void yielding writes are wrong".into());
+                        }
+                        if !void {
+                            match at {
+                                Ok(i) => last[i].1 = w,
+                                Err(i) => last.insert(i, (op.id.peer, w)),
+                            }
+                        }
+                    }
+                    if last != y.last {
+                        return Err("a register's last yielding writes are wrong".into());
+                    }
+                    for &w in &r.writes {
+                        if matches!(self.write_of(w, None), Some(Write::Yielding { .. })) {
+                            continue;
+                        }
+                        let id = self.log.get(w).id;
+                        let max = y
+                            .plain_max
+                            .binary_search_by_key(&id.peer, |x| x.0)
+                            .map_or(None, |i| Some(y.plain_max[i].1));
+                        if max.is_none_or(|m| m < id.counter) {
+                            return Err(
+                                "a register's writes that do not yield are not all summed".into()
+                            );
+                        }
+                    }
+                }
+                None => {}
             }
         }
         Ok(())
@@ -552,20 +1034,28 @@ impl Doc {
         k: &'a RegKey,
         r: &'a Reg,
         from: u32,
+        off: &'a [u64],
+        on: &'a [u64],
     ) -> impl Iterator<Item = (u32, Stamp, Id)> + 'a {
         let from = (from as usize).min(r.writes.len());
+        let firm = if r.yields.is_some() {
+            self.firm_summary_as(Some(k), r, off, on)
+        } else {
+            Vec::new()
+        };
         r.writes[from..]
             .iter()
             .enumerate()
             .filter_map(move |(i, &rec)| {
                 let op = self.log.get(rec);
                 let id = self.write_id(rec, Some(k));
-                (self.is_choice(rec, Some(k)) && op.id.peer != self.peer && !self.is_off(id)).then(
-                    || {
-                        let at = (from + i) as u32;
-                        (at, op.stamp(), id)
-                    },
-                )
+                (self.is_choice(rec, Some(k))
+                    && op.id.peer != self.peer
+                    && self.in_force_with(Some(k), rec, &firm))
+                .then(|| {
+                    let at = (from + i) as u32;
+                    (at, op.stamp(), id)
+                })
             })
     }
 
@@ -587,14 +1077,15 @@ impl Doc {
     /// own (`ops`) left out; what it was before any when none does.
     fn below(&self, k: &RegKey, r: &Reg, to: u32, ops: &[u64]) -> Shown {
         let to = (to as usize).min(r.writes.len());
+        let firm = self.summary_if_yields(Some(k), r, ops);
         let best = r.writes[..to]
             .iter()
             .filter_map(|&rec| {
                 let op = self.log.get(rec);
                 let id = self.write_id(rec, Some(k));
                 let counts = self.is_choice(rec, Some(k))
-                    && !self.is_off(id)
-                    && !self.is_mine(Some(id), ops);
+                    && !self.is_mine(Some(id), ops)
+                    && self.in_force_with(Some(k), rec, &firm);
                 counts.then(|| (op.stamp(), id))
             })
             .max_by_key(|x| x.0);
@@ -610,11 +1101,20 @@ impl Doc {
     fn in_force_again(&self, r: &Reg, e: &RegEntry) -> bool {
         let first = (e.first as usize).min(r.writes.len());
         let k = Some(&e.key);
+        let firm = self.summary_if_yields(k, r, &e.ops);
+        let own_yields = r.yields.is_some();
         r.writes[..first].iter().any(|&rec| {
             let op = self.log.get(rec);
+            // (This replica's own choices change standing only by its own undos and redos,
+            // which the group's entry has seen; but a yielding one also by another's undo or redo
+            // of a write it yields to: it may be in force again with no redo. The group's own are
+            // never in force again: a redone group's entry has them before `first`.)
             self.is_choice(rec, k)
-                && op.id.peer != self.peer
-                && !self.is_off(self.write_id(rec, k))
+                && (op.id.peer != self.peer
+                    || (own_yields
+                        && matches!(self.write_of(rec, k), Some(Write::Yielding { .. }))
+                        && !self.is_mine(Some(self.write_id(rec, k)), &e.ops)))
+                && self.in_force_with(k, rec, &firm)
                 && e.old_at.is_none_or(|at| op.stamp() > at)
         })
     }
@@ -648,8 +1148,23 @@ impl Doc {
         if !self.is_mine(self.reg_state(&e.key).1, &e.ops) {
             return PutBack::Leave;
         }
-        if self.rivals(&e.key, r, e.first).next().is_some() || self.in_force_again(r, e) {
+        if self.rivals(&e.key, r, e.first, &e.ops, &[]).next().is_some()
+            || self.in_force_again(r, e)
+        {
             return PutBack::Put(self.below(&e.key, r, u32::MAX, &e.ops));
+        }
+        // (What showed before the group is put back only while the choice it came from stands. One
+        // that yields now, to a firm write its writer had not integrated that came, or came back,
+        // since: the register shows by the rule what it shows without the group, and the undo
+        // writes nothing over that.)
+        if r.yields.is_some()
+            && let Some(id) = e.old.1
+            && e.stood
+            && let Some(c) = self.choice_rec(Some(&e.key), r, id)
+            && !self.is_off(id)
+            && self.yielded(Some(&e.key), r, c, &e.ops)
+        {
+            return PutBack::Put(self.shown_as(&e.key, &e.ops, &[]));
         }
         PutBack::Put(match e.old.1 {
             Some(id) if e.stood && self.withdrawn(Some(&e.key), r, id) => {
@@ -752,8 +1267,11 @@ impl Doc {
             .log
             .find(self.me, last.counter)
             .map(|rec| self.log.get(rec).stamp());
+        if r.yields.is_some() {
+            return self.redo_shows_now(u, r);
+        }
         let left = self
-            .rivals(&u.key, r, 0)
+            .rivals(&u.key, r, 0, &[], &[])
             .any(|(at, s, _)| at >= u.seen || Some(s) > stamp);
         if left {
             return PutBack::Leave;
@@ -765,5 +1283,26 @@ impl Doc {
             return PutBack::Leave;
         }
         PutBack::Put((self.chosen(last, &u.key), Some(last)))
+    }
+
+    /// [`redo_shows`](Doc::redo_shows) in a register with yielding writes, decided from the
+    /// operations' standing now: the group's value is what its choices give once on again
+    /// ([`group_shows`](Doc::group_shows); none: each of them yields, and the register is left
+    /// to the rule), never the value remembered at the undo; a rival is judged with the group on,
+    /// as the redo leaves it, and is later than the group's choice whose value would be put back.
+    fn redo_shows_now(&self, u: &RegUndone, r: &Reg) -> PutBack {
+        let Some((value, at)) = self.group_shows(&u.key, r, &u.ops) else {
+            return PutBack::Leave;
+        };
+        let left = self
+            .rivals(&u.key, r, 0, &[], &u.ops)
+            .any(|(i, s, _)| i >= u.seen || s > at);
+        if left {
+            return PutBack::Leave;
+        }
+        if !self.is_mine(u.was.1, &u.ops) && self.reg_state(&u.key) == u.was {
+            return PutBack::Leave;
+        }
+        PutBack::Put(value)
     }
 }

@@ -362,7 +362,7 @@ fn an_undo_shows_a_choice_that_stands() {
 }
 
 /// A digest is the same on replicas that hold the same document, however their
-/// pieces are cut, and another when anything that shows is another.
+/// pieces are cut, and another when anything that shows is another (the elements shown too).
 #[test]
 fn a_digest_tells_a_fork() {
     let mut a = new_doc(1);
@@ -379,13 +379,16 @@ fn a_digest_tells_a_fork() {
         b.import(&u).unwrap();
         v.set(PeerId::new(1).unwrap(), n);
     }
+    assert_eq!(a.digest(), b.digest(), "cut otherwise, the same document");
+    let same = a.digest();
+    // The same text from other elements is another document (0.2.0: the digest reads the ids
+    // of what is shown).
     b.transact().delete(2..3).unwrap();
     b.transact()
         .insert(2, "c", InsertMarks::Exact(&[]))
         .unwrap();
     assert_eq!(a.text(), b.text());
-    assert_eq!(a.digest(), b.digest(), "cut otherwise, the same document");
-    let same = a.digest();
+    assert_ne!(a.digest(), b.digest(), "the same text, other elements");
     a.transact().mark(1..2, "bold", Value::Bool(true)).unwrap();
     assert_ne!(a.digest(), same);
     a.transact().mark(1..2, "bold", Value::Null).unwrap();
@@ -412,6 +415,49 @@ fn a_digest_tells_a_fork() {
             counter: 0
         })
     );
+}
+
+/// Two replicas that hold one operation of one id each, whose documents differ only in which
+/// element is shown, are told apart by the digest (0.2.0; 0.1.0 hashed no id and missed it). The
+/// case a review met: a crafted update whose deletion of a paragraph break took the id of its
+/// writer's honest deletion of the break beside it, so one replica showed the one break and the
+/// other the other, with the same text, fields and version.
+#[test]
+fn a_digest_tells_apart_forks_that_show_another_element() {
+    let mut a = new_doc(1);
+    {
+        let mut t = a.transact();
+        t.insert(0, "pp", InsertMarks::Exact(&[])).unwrap();
+        t.insert_head(2, &[], InsertMarks::Exact(&[])).unwrap();
+        t.insert_head(3, &[], InsertMarks::Exact(&[])).unwrap();
+        t.insert(4, "qq", InsertMarks::Exact(&[])).unwrap();
+    }
+    let base = a.version();
+    // One writer with peer id 7 on two replicas: each deletes one of the two breaks with its
+    // first operation, so both deletions have the id (7, 0).
+    let mut c = replica(&a, 7);
+    let mut d = replica(&a, 7);
+    c.transact().delete(2..3).unwrap();
+    d.transact().delete(3..4).unwrap();
+    assert_eq!(c.text(), d.text());
+    assert_eq!(c.version(), d.version());
+    assert_ne!(c.digest(), d.digest(), "another break shown");
+    // A replica that took one of them refuses the other; two that took one each have one version
+    // and two digests.
+    let uc = c.export_since(&base);
+    let ud = d.export_since(&base);
+    let mut e = replica(&a, 3);
+    let mut f = replica(&a, 4);
+    e.import(&uc).unwrap();
+    f.import(&ud).unwrap();
+    assert!(matches!(e.import(&ud), Err(Error::Conflict(_))));
+    assert!(matches!(f.import(&uc), Err(Error::Conflict(_))));
+    assert_eq!(e.version(), f.version());
+    assert_eq!(e.text(), f.text());
+    assert_ne!(e.digest(), f.digest());
+    // And a replica that holds what another holds has its digest, from a snapshot too.
+    let g = replica(&e, 5);
+    assert_eq!(g.digest(), e.digest());
 }
 
 /// What a server asks of an update before it takes it, and the limit on Lamport

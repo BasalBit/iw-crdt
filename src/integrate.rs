@@ -570,13 +570,18 @@ impl Doc {
         if targets.is_empty() {
             return Ok(());
         }
+        // (Third revision: a deletion pins nothing. A link holds only while its head is hidden, so no
+        // shown section follows.)
         let lamport = self.next_lamport(1);
         let counter = self.vv[self.me as usize];
         let op = Op {
             id: Id::new(self.peer, counter),
             lamport,
             len: 1,
-            body: Body::Delete { targets },
+            body: Body::Delete {
+                targets,
+                repeats: crate::op::no_prefix(),
+            },
         };
         self.integrate(op, true);
         self.undo_record_ops(counter, 1);
@@ -673,6 +678,11 @@ impl Doc {
     /// Writes registers as one change, in the open group: the first leads, the others
     /// are its parameters (`RegEntry::lead`).
     pub(crate) fn local_regs(&mut self, regs: Vec<(RegKey, Value)>) {
+        self.local_regs_as(regs, false);
+    }
+
+    /// As [`local_regs`], each write a yielding choice when `yielding` (a field's).
+    pub(crate) fn local_regs_as(&mut self, regs: Vec<(RegKey, Value)>, yielding: bool) {
         let lead = regs.first().map(|r| r.0.clone());
         for (i, (key, value)) in regs.into_iter().enumerate() {
             let old = self.reg_state(&key);
@@ -680,7 +690,15 @@ impl Doc {
             let stood = self.stands(&key, old.1);
             let first = self.reg(&key).map_or(0, |r| r.writes.len() as u32);
             let before = self.open_entry(&key).map(|e| (e.ops.len(), e.seen));
-            let counter = self.write_reg(&key, crate::op::Write::Choice(value));
+            let write = if yielding {
+                crate::op::Write::Yielding {
+                    value,
+                    seen: self.local_vv(),
+                }
+            } else {
+                crate::op::Write::Choice(value)
+            };
+            let counter = self.write_reg(&key, write);
             self.made(Made::Wrote(key.clone(), before));
             let seen = self.reg(&key).map_or(0, |r| r.writes.len() as u32);
             self.undo_record_reg(RegEntry {
@@ -702,6 +720,87 @@ impl Doc {
         &mut self,
         heads: &[Id],
         to: crate::sections::Destination,
+    ) -> Result<(), Error> {
+        // Checked before anything is written: a move refused writes no pin.
+        self.plan_move(heads, to)?;
+        // FORMAT 4: the undone splits derived from a section this move takes that are shown in
+        // another paragraph than the one they were cut from, and the sections following a head it
+        // names that are shown in another paragraph than that head (with their own followers),
+        // stay where they are shown: each is pinned first, the last shown first, by a move of it
+        // alone to right before the section shown after it.
+        let pins = self.followers_to_pin(heads);
+        if pins.is_empty() {
+            let (links, releases, causes) = self.links_of_move(heads);
+            return self.local_move_one(heads, to, links, releases, causes);
+        }
+        let mark = self.txn_mark();
+        for (f, follower) in pins {
+            let to_f = match self.next_section(Some(f)) {
+                Some(n) => crate::sections::Destination::Before(n),
+                None => crate::sections::Destination::End,
+            };
+            // (A pin of an undone split is a plain move of it alone, tag 13: it releases nothing. A
+            // pin of a section that follows releases its links, those its writer has seen.)
+            let releases = if follower { self.links_to_release(f) } else { Vec::new() };
+            let r = self.local_move_one(&[f], to_f, Vec::new(), releases, Vec::new());
+            if let Err(e) = r {
+                self.take_back_to(mark);
+                return Err(e);
+            }
+        }
+        let (links, releases, causes) = self.links_of_move(heads);
+        if let Err(e) = self.local_move_one(heads, to, links, releases, causes) {
+            self.take_back_to(mark);
+            return Err(e);
+        }
+        Ok(())
+    }
+
+    /// FORMAT 4: which heads of a move a writer links (each hidden, its text shown right after
+    /// the head named before it), and for each head it names and does not link, the linked
+    /// choices of that head it has seen and that no release it has seen takes (released).
+    fn links_of_move(&self, heads: &[Id]) -> (Vec<u32>, Vec<Id>, Vec<crate::op::Prefix>) {
+        let mut links = Vec::new();
+        let mut causes = Vec::new();
+        let seen: Vec<usize> = (1..heads.len())
+            .filter(|&i| self.links_as_seen(heads[i - 1], heads[i]))
+            .collect();
+        // (What hides each now, asked for all of them in one pass: a hidden head always has a cause.)
+        let asked: Vec<Id> = seen.iter().map(|&i| heads[i]).collect();
+        for (&i, cs) in seen.iter().zip(self.causes_of_many(&asked)) {
+            #[cfg(debug_assertions)]
+            assert_eq!(cs, self.causes_of(heads[i]), "the causes asked at once are the causes asked one by one");
+            if cs.is_empty() {
+                continue;
+            }
+            links.push(i as u32);
+            causes.push(cs.into());
+        }
+        let mut releases = Vec::new();
+        for (i, h) in heads.iter().enumerate() {
+            if links.binary_search(&(i as u32)).is_err() {
+                releases.extend(self.links_to_release(*h));
+            }
+        }
+        // A section that follows a section this move takes (a head it names, or an undone split
+        // that goes with one), by a link in force, and that the move does not name is not taken:
+        // the move releases its links (those its writer has seen), and it stands where its own
+        // place puts it, as it would without links.
+        for f in self.followers_left_by_move(heads) {
+            releases.extend(self.links_to_release(f));
+        }
+        releases.sort_unstable();
+        releases.dedup();
+        (links, releases, causes)
+    }
+
+    fn local_move_one(
+        &mut self,
+        heads: &[Id],
+        to: crate::sections::Destination,
+        links: Vec<u32>,
+        releases: Vec<Id>,
+        causes: Vec<crate::op::Prefix>,
     ) -> Result<(), Error> {
         let (prefix, gap, left, right) = self.plan_move(heads, to)?;
         let k = heads.len() as u64;
@@ -748,6 +847,9 @@ impl Doc {
                 gap,
                 left,
                 right,
+                links: links.into(),
+                releases: releases.into(),
+                causes: causes.into(),
             },
         };
         self.integrate(op, true);
@@ -817,17 +919,23 @@ impl Doc {
         }
         match tag {
             2 => self.integrate_insert(rec, 0),
-            3 => {
+            3 | 17 => {
                 let targets = match &self.log.get(rec).body {
-                    Body::Delete { targets } => targets.clone(),
+                    Body::Delete { targets, .. } => targets.clone(),
                     _ => Vec::new(),
                 };
                 self.note_deletion(&targets, true);
+                // FORMAT 4: the roots it repeats, and whether it names a head (a writer finds the
+                // deletions that hide a head among those).
+                self.note_repeats(rec);
+                if self.names_a_head(&targets) {
+                    self.sections.head_dels.push(rec);
+                }
             }
             4 => self.integrate_mark(rec, local),
-            5 | 6 | 8 | 9 | 14 => self.integrate_reg(rec),
+            5 | 6 | 8 | 9 | 14 | 15 => self.integrate_reg(rec),
             7 => self.integrate_undo(rec),
-            13 => self.integrate_move(rec),
+            13 | 16 => self.integrate_move(rec),
             _ => {}
         }
         if local {
@@ -888,14 +996,14 @@ impl Doc {
                         self.set_inserted(q, s, e, n % 2 == 0);
                     }
                 }
-                3 => {
+                3 | 17 => {
                     let on = self.count_at(q, first).is_multiple_of(2);
                     let changed = match on {
                         true => self.dels_off.remove(&r),
                         false => self.dels_off.insert(r),
                     };
                     if changed {
-                        let Body::Delete { targets } = &self.log.get(r).body else {
+                        let Body::Delete { targets, .. } = &self.log.get(r).body else {
                             continue;
                         };
                         let targets = targets.clone();
@@ -949,6 +1057,19 @@ impl Doc {
         let mut noted = std::mem::take(&mut self.dirty_dels);
         if noted.is_empty() {
             return;
+        }
+        // FORMAT 4: a linked head named by a deletion noted, whatever the net change (one
+        // deletion going and another coming changes what hides it, not how many do): found by a
+        // range of ids in the ordered set of those heads, never by a pass over the pieces. (A
+        // target walk reads no deletion.)
+        if !self.sections.linked_heads.is_empty() {
+            let mut hs: Vec<crate::sections::HeadRef> = Vec::new();
+            for &(q, a, b, _) in &noted {
+                hs.extend(self.sections.linked_heads.range((q, a)..(q, b)).copied());
+            }
+            for h in hs {
+                self.section_dirty(h);
+            }
         }
         noted.sort_unstable();
         let disjoint = noted
@@ -1455,6 +1576,7 @@ impl Doc {
         }
         self.sections.moved.insert(rec);
         self.integrate_reg(rec);
+        self.note_links(rec);
     }
 
     /// The mark operations that cover an arriving insertion (the elements of
@@ -1997,6 +2119,8 @@ impl Doc {
         }
         let regs = self.registers_of(q, &flips);
         let was: Vec<crate::registers::Shown> = regs.iter().map(|k| self.reg_state(k)).collect();
+        // FORMAT 4: a link or a release turned off or on.
+        self.dirty_linking(q, &flips);
         let op = self.log.get(rec);
         let targets = match &op.body {
             Body::Undo { targets } => targets.clone(),
@@ -2026,8 +2150,8 @@ impl Doc {
             let first = op.id.counter;
             match op.tag() {
                 1 | 2 => self.set_inserted(q, s, e, on),
-                3 => {
-                    if let Body::Delete { targets } = &op.body {
+                3 | 17 => {
+                    if let Body::Delete { targets, .. } = &op.body {
                         let targets = targets.clone();
                         self.note_deletion(&targets, on);
                     }

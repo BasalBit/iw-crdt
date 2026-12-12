@@ -15,7 +15,7 @@ use std::sync::Arc;
 use crate::error::{DecodeError, Error, LimitKind, Limits};
 use crate::id::{DocId, Id, IdRange, MAX_ID, PeerId};
 use crate::op::{
-    Body, Copies, CopyRun, Op, Pairs, UndoTarget, Vv, Write, copies_within, known_ranges,
+    Body, Copies, CopyRun, Op, Pairs, Prefix, UndoTarget, Vv, Write, copies_within, known_ranges,
     no_copies, no_pairs, no_str, no_vv,
 };
 use crate::value::{Expand, Reach, Value};
@@ -26,8 +26,8 @@ pub(crate) const MAGIC_UPDATE: &[u8; 4] = b"RTCU";
 pub(crate) const MAGIC_SNAPSHOT: &[u8; 4] = b"RTCS";
 /// The format version this crate writes (and every one before it, which it reads: version 1
 /// has no insertions with copies, tags 10 and 11; version 2 has no heads and moves, tags 12 to
-/// 14).
-pub(crate) const VERSION: u64 = 3;
+/// 14; version 3 has no fields that yield, tag 15).
+pub(crate) const VERSION: u64 = 4;
 
 /// Appends bytes.
 pub(crate) struct Writer {
@@ -286,6 +286,10 @@ impl<'a> Encoder<'a> {
     fn write(&mut self, w: &'a Write) {
         match w {
             Write::Choice(v) => self.value(v),
+            Write::Yielding { value, seen } => {
+                self.value(value);
+                self.vv(seen);
+            }
             Write::Back { value, of } => {
                 match value {
                     Some(v) => self.value(v),
@@ -424,6 +428,9 @@ impl<'a> Encoder<'a> {
                 gap,
                 left,
                 right,
+                links,
+                releases,
+                causes,
                 ..
             } => {
                 self.body.varint(heads.len() as u64);
@@ -437,16 +444,41 @@ impl<'a> Encoder<'a> {
                 self.id_ref(*gap);
                 self.id_ref(*left);
                 self.id_ref(*right);
+                // FORMAT 4: tag 16 adds the linked places and the released choices.
+                if !links.is_empty() || !releases.is_empty() {
+                    self.body.varint(links.len() as u64);
+                    for (j, i) in links.iter().enumerate() {
+                        self.body.varint(u64::from(*i));
+                        let cs: &[Id] = causes.get(j).map_or(&[], |c| &c[..]);
+                        self.body.varint(cs.len() as u64);
+                        for c in cs {
+                            self.id_ref(Some(*c));
+                        }
+                    }
+                    self.body.varint(releases.len() as u64);
+                    for c in releases.iter() {
+                        self.id_ref(Some(*c));
+                    }
+                }
             }
             Body::KeyBack { head, write } => {
                 self.id_ref(Some(*head));
                 let of = match write {
                     Write::Back { of, .. } => *of,
-                    Write::Choice(_) => None,
+                    Write::Choice(_) | Write::Yielding { .. } => None,
                 };
                 self.id_ref(of);
             }
-            Body::Delete { targets } => self.ranges(targets),
+            Body::Delete { targets, repeats } => {
+                self.ranges(targets);
+                // FORMAT 4: tag 17 adds the deletions it repeats.
+                if !repeats.is_empty() {
+                    self.body.varint(repeats.len() as u64);
+                    for id in repeats.iter() {
+                        self.id_ref(Some(*id));
+                    }
+                }
+            }
             Body::Mark {
                 key,
                 value,
@@ -854,6 +886,15 @@ fn read_op(r: &mut Reader<'_>, t: &Tables, limits: &Limits, version: u64) -> Res
     if matches!(tag, 12..=14) && version < 3 {
         return Err(r.fail("a head or a move in format version 1 or 2"));
     }
+    if tag == 15 && version < 4 {
+        return Err(r.fail("a field that yields in format version 1 to 3"));
+    }
+    if tag == 16 && version < 4 {
+        return Err(r.fail("a linked move in format version 1 to 3"));
+    }
+    if tag == 17 && version < 4 {
+        return Err(r.fail("a deletion again in format version 1 to 3"));
+    }
     let (body, len) = match tag {
         1 | 2 | 10 | 11 | 12 => {
             let left = read_ref(r, t)?;
@@ -925,7 +966,7 @@ fn read_op(r: &mut Reader<'_>, t: &Tables, limits: &Limits, version: u64) -> Res
                 )
             }
         }
-        13 => {
+        13 | 16 => {
             let k = r.count(1)?;
             if k == 0 {
                 return Err(r.fail("a move of no section"));
@@ -947,6 +988,53 @@ fn read_op(r: &mut Reader<'_>, t: &Tables, limits: &Limits, version: u64) -> Res
             let gap = read_ref(r, t)?;
             let left = read_ref(r, t)?;
             let right = read_ref(r, t)?;
+            let (links, releases, causes) = if tag == 16 {
+                let n = r.count(1)?;
+                let mut links: Vec<u32> = Vec::with_capacity(n);
+                let mut causes: Vec<Prefix> = Vec::with_capacity(n);
+                for _ in 0..n {
+                    let i = r.varint()?;
+                    if i == 0 || i >= k as u64 {
+                        return Err(r.fail("a linked place that is no later head of the move"));
+                    }
+                    if links.last().is_some_and(|l| u64::from(*l) >= i) {
+                        return Err(r.fail("linked places that do not ascend"));
+                    }
+                    links.push(i as u32);
+                    let c = r.count(1)?;
+                    if c == 0 {
+                        return Err(r.fail("a link without a cause"));
+                    }
+                    let mut cs: Vec<Id> = Vec::with_capacity(c);
+                    // (Each id checked against those read before it in a set: a crafted list
+                    // is read in time linear in its length.)
+                    let mut named: std::collections::HashSet<Id> = std::collections::HashSet::with_capacity(c);
+                    for _ in 0..c {
+                        let id = read_ref(r, t)?.ok_or_else(|| r.fail("a cause that is none"))?;
+                        if !named.insert(id) {
+                            return Err(r.fail("a cause named twice"));
+                        }
+                        cs.push(id);
+                    }
+                    causes.push(cs.into());
+                }
+                let m = r.count(1)?;
+                let mut releases: Vec<Id> = Vec::with_capacity(m);
+                let mut named: std::collections::HashSet<Id> = std::collections::HashSet::with_capacity(m);
+                for _ in 0..m {
+                    let id = read_ref(r, t)?.ok_or_else(|| r.fail("a released choice that is none"))?;
+                    if !named.insert(id) {
+                        return Err(r.fail("a choice released twice"));
+                    }
+                    releases.push(id);
+                }
+                if links.is_empty() && releases.is_empty() {
+                    return Err(r.fail("a linked move that links and releases nothing"));
+                }
+                (links.into(), releases.into(), causes.into())
+            } else {
+                (crate::op::no_links(), crate::op::no_prefix(), crate::op::no_causes())
+            };
             (
                 Body::Move {
                     order: crate::op::head_order(&heads),
@@ -955,6 +1043,9 @@ fn read_op(r: &mut Reader<'_>, t: &Tables, limits: &Limits, version: u64) -> Res
                     gap,
                     left,
                     right,
+                    links,
+                    releases,
+                    causes,
                 },
                 k as u64,
             )
@@ -973,9 +1064,33 @@ fn read_op(r: &mut Reader<'_>, t: &Tables, limits: &Limits, version: u64) -> Res
         3 => (
             Body::Delete {
                 targets: read_ranges(r, t)?,
+                repeats: crate::op::no_prefix(),
             },
             1,
         ),
+        17 => {
+            let targets = read_ranges(r, t)?;
+            let n = r.count(1)?;
+            if n == 0 {
+                return Err(r.fail("a deletion again that repeats nothing"));
+            }
+            let mut repeats: Vec<Id> = Vec::with_capacity(n);
+            let mut named: std::collections::HashSet<Id> = std::collections::HashSet::with_capacity(n);
+            for _ in 0..n {
+                let id = read_ref(r, t)?.ok_or_else(|| r.fail("a repeated deletion that is none"))?;
+                if !named.insert(id) {
+                    return Err(r.fail("a deletion repeated twice"));
+                }
+                repeats.push(id);
+            }
+            (
+                Body::Delete {
+                    targets,
+                    repeats: repeats.into(),
+                },
+                1,
+            )
+        }
         4 => {
             let key = read_key(r, t, limits)?;
             let value = read_value(r, t, limits)?;
@@ -1016,6 +1131,20 @@ fn read_op(r: &mut Reader<'_>, t: &Tables, limits: &Limits, version: u64) -> Res
             let key = read_key(r, t, limits)?;
             let write = read_write(r, t, limits, tag == 8)?;
             (Body::Field { target, key, write }, 1)
+        }
+        15 => {
+            let target = read_ref(r, t)?.ok_or_else(|| r.fail("a field without its object"))?;
+            let key = read_key(r, t, limits)?;
+            let value = read_value(r, t, limits)?;
+            let seen = read_vv(r, t, peer)?;
+            (
+                Body::Field {
+                    target,
+                    key,
+                    write: Write::Yielding { value, seen },
+                },
+                1,
+            )
         }
         6 | 9 => {
             let map = read_key(r, t, limits)?;

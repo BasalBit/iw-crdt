@@ -52,6 +52,9 @@ pub(crate) enum Entry {
 pub(crate) struct Redeletion {
     named: Vec<IdRange>,
     back: Vec<IdRange>,
+    /// FORMAT 4: the step's deletions (tag 3 or 17) that named a head: a redo's deletion
+    /// names them as what it repeats (tag 17).
+    repeats: Vec<Id>,
 }
 
 /// A register put back with what led it: what it showed before, and what it was given.
@@ -500,16 +503,27 @@ impl Doc {
         }
         let was = std::mem::replace(&mut self.recording, false);
         let mut ops: Vec<(u64, u64)> = Vec::new();
+        // FORMAT 4: the group's register choices (a move's), whose links and releases count as
+        // off too while the group is read without.
+        let mut chosen: Vec<(u64, u64)> = Vec::new();
         let mut regs = BTreeMap::new();
         for e in &self.undo.open {
             match e {
                 Entry::Ops { counter, len } => ops.push((*counter, *len)),
                 Entry::Reg(w) => {
+                    chosen.extend(w.ops.iter().map(|c| (*c, 1)));
                     // What its undo would show: what was shown before the group, or another
                     // replica's choice that came meanwhile and the group wrote over.
-                    let shown = match self.put_back(w) {
-                        PutBack::Put(v) => v,
-                        PutBack::Leave => self.reg_state(&w.key),
+                    // (In a register with yielding writes, where the undo leaves the register, what
+                    // it shows with the group's choices off: a firm choice of the group that does
+                    // not show can still decide what shows.)
+                    let shown = if self.has_yields(&w.key) {
+                        self.undo_would_show(w)
+                    } else {
+                        match self.put_back(w) {
+                            PutBack::Put(v) => v,
+                            PutBack::Leave => self.reg_state(&w.key),
+                        }
                     };
                     regs.insert(w.key.clone(), shown);
                 }
@@ -532,9 +546,15 @@ impl Doc {
             self.section_dirty(*h);
         }
         self.reading = Some(Box::new(regs));
+        // FORMAT 4: the group's links and releases count as off while it is read without.
+        let off: Vec<(u64, u64)> = ops.iter().chain(chosen.iter()).copied().collect();
+        self.sections.reading_off = off.clone();
+        self.dirty_linking(self.me, &off.iter().map(|&(c, l)| (c, c + l)).collect::<Vec<_>>());
         self.settle_sections();
         let out = f(self);
         self.reading = None;
+        self.sections.reading_off.clear();
+        self.dirty_linking(self.me, &off.iter().map(|&(c, l)| (c, c + l)).collect::<Vec<_>>());
         for &(c, l) in &ops {
             self.toggle(self.me, c, c + l, true);
         }
@@ -571,6 +591,7 @@ impl Doc {
         let mut marks: Vec<(u64, u64)> = Vec::new();
         let mut inserts: Vec<(u64, u64)> = Vec::new();
         let mut named: Vec<IdRange> = Vec::new();
+        let mut repeats: Vec<(Id, crate::op::Prefix)> = Vec::new();
         for e in &group {
             match e {
                 Entry::Ops { counter, len } => {
@@ -580,7 +601,10 @@ impl Doc {
                         let s = (*counter).max(op.id.counter);
                         let n = (counter + len).min(op.end()) - s;
                         match &op.body {
-                            Body::Delete { targets } => named.extend(targets.iter().copied()),
+                            Body::Delete { targets, repeats: rp } => {
+                                named.extend(targets.iter().copied());
+                                repeats.push((op.id, rp.clone()));
+                            }
                             Body::Text { .. } | Body::Embed { .. } => inserts.push((s, n)),
                             _ => marks.push((s, n)),
                         }
@@ -691,11 +715,36 @@ impl Doc {
                 });
             }
             let back = normalize_ranges(back);
-            done.push(Entry::Redelete(Box::new(Redeletion { named, back })));
+            // FORMAT 4: only the deletions that named a head are repeated, each by its root: a
+            // deletion again names the roots it repeats (no chain), any other is its own root.
+            let mut roots: Vec<Id> = Vec::new();
+            for (id, rp) in repeats {
+                if !self.deletion_names_a_head(id) {
+                    continue;
+                }
+                let own: Vec<Id> = rp
+                    .iter()
+                    .copied()
+                    .filter(|d| d.peer == id.peer && d.counter < id.counter)
+                    .collect();
+                if own.is_empty() {
+                    roots.push(id);
+                } else {
+                    roots.extend(own);
+                }
+            }
+            let mut seen = HashSet::new();
+            roots.retain(|x| seen.insert(*x));
+            let repeats = roots;
+            done.push(Entry::Redelete(Box::new(Redeletion {
+                named,
+                back,
+                repeats,
+            })));
         }
         for e in &group {
             if let Entry::Redelete(r) = e
-                && let Some(counter) = self.delete_again(&r.named, &r.back)
+                && let Some(counter) = self.delete_again(&r.named, &r.back, &r.repeats)
             {
                 done.push(Entry::Ops { counter, len: 1 });
             }
@@ -720,6 +769,8 @@ impl Doc {
         for e in &group {
             if let Entry::Repaired(r) = e
                 && self.reg_state(&r.key) == r.put
+                && (!self.has_yields(&r.key)
+                    || r.was.1.is_none_or(|id| self.stands_now(&r.key, id)))
             {
                 let (value, of) = r.was.clone();
                 self.write_reg(&r.key, Write::Back { value, of });
@@ -756,6 +807,15 @@ impl Doc {
 
     /// Calls `f` with every piece that holds elements of `ranges` (disjoint): its
     /// peer index, and which of them it holds.
+    /// FORMAT 4: whether the deletion `id` (of this peer) names a head.
+    fn deletion_names_a_head(&self, id: Id) -> bool {
+        let Some(rec) = self.log.find(self.me, id.counter) else {
+            return false;
+        };
+        // (Noted when it was integrated: one search, whatever it names.)
+        self.sections.head_dels.binary_search(&rec).is_ok()
+    }
+
     fn each_piece_of(&self, ranges: &[IdRange], mut f: impl FnMut(&Doc, u32, &Piece, u64, u64)) {
         for r in ranges {
             let Some(q) = self.known_peer(r.start.peer) else {
@@ -775,7 +835,7 @@ impl Doc {
     /// repeats its step, [`RedoDeletion::Repeat`]), or of the elements of `named` that are not
     /// visible and of those of `back` that are ([`RedoDeletion::LeaveRestored`]). `None` when
     /// there is nothing to delete.
-    fn delete_again(&mut self, named: &[IdRange], back: &[IdRange]) -> Option<u64> {
+    fn delete_again(&mut self, named: &[IdRange], back: &[IdRange], repeats: &[Id]) -> Option<u64> {
         let mut targets: Vec<IdRange> = Vec::new();
         let repeat = self.opts.redo_deletion == RedoDeletion::Repeat;
         self.each_piece_of(named, |d, q, p, a, b| {
@@ -798,7 +858,10 @@ impl Doc {
             id: Id::new(self.peer, counter),
             lamport,
             len: 1,
-            body: Body::Delete { targets },
+            body: Body::Delete {
+                targets,
+                repeats: repeats.to_vec().into(),
+            },
         };
         self.integrate(op, true);
         Some(counter)
@@ -841,7 +904,7 @@ impl Doc {
                             }
                         }
                     }
-                    Body::Delete { targets } => {
+                    Body::Delete { targets, .. } => {
                         for t in targets {
                             let Some(q) = self.known_peer(t.start.peer) else {
                                 continue;
@@ -911,6 +974,15 @@ impl Doc {
                 continue;
             }
             let now = self.reg_state(k).0;
+            // (In a register with yielding writes, the effect is read now: the register with the
+            // group against what its undo would leave, never against what showed before the group,
+            // whose standing may have changed since.)
+            if self.has_yields(k) {
+                if now != self.undo_would_show(w).0 {
+                    return true;
+                }
+                continue;
+            }
             if now != w.old.0 {
                 return true;
             }

@@ -497,7 +497,7 @@ fn copies_taken_back_and_refused() {
     assert_eq!(a.text(), "one\u{fffc}two");
 }
 
-/// Copies travel in format version 2 (and 3, which this crate writes), and a reader of this
+/// Copies travel in format version 2 (and 3 and 4; this crate writes 4), and a reader of this
 /// crate still reads version 1 (an update without copies, as 0.1.0 before copies wrote it).
 #[test]
 fn copies_on_the_wire() {
@@ -505,7 +505,7 @@ fn copies_on_the_wire() {
     let v = a.version();
     type_at(&mut a, 3, "XY");
     let u = a.export_since(&v);
-    assert_eq!(&u[..5], b"RTCU\x03");
+    assert_eq!(&u[..5], b"RTCU\x04");
     // The same update as version 1 (no copies in it): the version byte is all that differs.
     let mut v1 = u.clone();
     v1[4] = 1;

@@ -152,6 +152,10 @@ pub struct Doc {
     /// Per peer index: its next expected counter.
     pub(crate) vv: Vec<u64>,
     pub(crate) max_lamport: u64,
+    /// The yielding writes that are void (FORMAT.md, "Registers": a `FieldYield` below the last one
+    /// of its peer in its register that is not void), as their places in the log, ascending. Empty
+    /// but for crafted input: a writer's clock and version only grow.
+    pub(crate) void_yields: Vec<u32>,
     pub(crate) log: OpLog,
     pub(crate) rope: Rope,
     /// Per peer index: the first counter of each of its pieces, to its leaf.
@@ -252,6 +256,7 @@ impl Doc {
             peer_index: HashMap::new(),
             vv: Vec::new(),
             max_lamport: 0,
+            void_yields: Vec::new(),
             log: OpLog::new(),
             rope: Rope::new(),
             ids: Vec::new(),
@@ -1289,7 +1294,7 @@ impl Doc {
     }
 
     /// A 64-bit digest of what the document shows (the content with its marks,
-    /// the embeds' fields, the maps): the same on replicas that hold the same
+    /// the embeds' fields, the maps, and the ids of the elements shown): the same on replicas that hold the same
     /// document. Two replicas of one version with two digests have forked (two
     /// writers with one peer id, an operation crafted to do it), which nothing
     /// else says. Not a cryptographic hash. O(n).
@@ -1327,6 +1332,36 @@ impl Doc {
             h.text(name);
             h.text(k);
             h.value(v);
+        }
+        // The ids of what is shown, in order, as runs of consecutive ids (so however the replica
+        // holds its pieces): two replicas that hold one operation of an id each, whose documents
+        // differ only in which element is shown, are told apart too (0.2.0).
+        let mut run: Option<(u64, u64, u64)> = None;
+        let mut flush = |h: &mut Digest, r: (u64, u64, u64)| {
+            h.byte(6);
+            for x in [r.0, r.1, r.2] {
+                x.to_le_bytes().iter().for_each(|b| h.byte(*b));
+            }
+        };
+        for &l in self.rope.order() {
+            for p in &self.rope.leaves[l as usize].pieces {
+                if !p.visible() {
+                    continue;
+                }
+                let peer = self.peers[p.peer as usize].get();
+                match &mut run {
+                    Some((q, c, n)) if *q == peer && *c + *n == p.counter => *n += p.len as u64,
+                    _ => {
+                        if let Some(r) = run.take() {
+                            flush(&mut h, r);
+                        }
+                        run = Some((peer, p.counter, p.len as u64));
+                    }
+                }
+            }
+        }
+        if let Some(r) = run {
+            flush(&mut h, r);
         }
         h.0
     }
@@ -1421,7 +1456,7 @@ impl Doc {
         let mut edges: Vec<(u32, u64, i64)> = Vec::new();
         for rec in 0..self.log.len() {
             let op = self.log.get(rec);
-            let Body::Delete { targets } = &op.body else {
+            let Body::Delete { targets, .. } = &op.body else {
                 continue;
             };
             let on = !self.is_off(op.id);

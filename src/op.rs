@@ -97,6 +97,11 @@ pub(crate) struct UndoTarget {
 pub(crate) enum Write {
     /// A value its writer chose.
     Choice(Value),
+    /// A value its writer chose that yields (a field only): it does not stand while a firm write
+    /// of its register that its writer had not integrated (`seen`, the writer's version vector
+    /// without its own peer) stands. A firm write is a `Choice`, or a `Back` of a `Choice` or of
+    /// what the register was before any write.
+    Yielding { value: Value, seen: Vv },
     /// What an undo puts back: the value another write (`of`; none: what the
     /// register was before any) gave it. `None`: no value, as never written.
     Back {
@@ -108,13 +113,17 @@ pub(crate) enum Write {
 impl Write {
     pub fn value(&self) -> Option<&Value> {
         match self {
-            Write::Choice(v) => Some(v),
+            Write::Choice(v) | Write::Yielding { value: v, .. } => Some(v),
             Write::Back { value, .. } => value.as_ref(),
         }
     }
 
     pub fn is_back(&self) -> bool {
         matches!(self, Write::Back { .. })
+    }
+
+    pub fn is_yielding(&self) -> bool {
+        matches!(self, Write::Yielding { .. })
     }
 }
 
@@ -148,7 +157,13 @@ pub(crate) enum Body {
         head: Option<Prefix>,
     },
     /// Elements made invisible (ranges sorted and disjoint).
-    Delete { targets: Vec<IdRange> },
+    Delete {
+        targets: Vec<IdRange>,
+        /// FORMAT 4 (tag 17, a deletion again): the deletions of its writer's own (tag 3 or 17)
+        /// that this one repeats: a redo deletes anew what its step's deletions deleted, and
+        /// names them, so that a link whose cause is one of them still holds. Empty for tag 3.
+        repeats: Prefix,
+    },
     /// A mark set (or cleared with `Null`) over the elements of a range its
     /// writer had, those deleted between the first and the last it saw
     /// included (`direct`, sorted and disjoint).
@@ -192,6 +207,22 @@ pub(crate) enum Body {
         left: Option<Id>,
         right: Option<Id>,
         order: HeadOrder,
+        /// FORMAT 4 (tag 16): the places `i` (ascending, `1 <= i < heads.len()`) of the heads
+        /// whose choices are **linked** to the head named before them: while such a link is in
+        /// force, the head is shown right after the part of that head's text it continues,
+        /// wherever that is (`sections.rs`, "Links"). Empty for a move of version 3 (tag 13).
+        links: Arc<[u32]>,
+        /// FORMAT 4 (tag 16, third revision): the linked choices (ids of linked places of earlier
+        /// moves, none twice) this move **releases**: while this move has effect and is on, each
+        /// of them is out of force. A writer names the linked choices it has seen: a release never
+        /// takes a link its writer had not heard of. Empty for tag 13.
+        releases: Prefix,
+        /// FORMAT 4 (tag 16): for each linked place (parallel to `links`), its **causes**: what
+        /// hid the head when the move was made, each the head itself (its insertion was off) or
+        /// a deletion (tag 3 or 17) that was on and named it. A link holds while one of them
+        /// still hides the head, or while the head is visible and its place register shows the
+        /// linked choice.
+        causes: Arc<[Prefix]>,
     },
     /// What an undo or a redo shows of the key of the section of `head`: the key its choice
     /// `of` gave it (none: its initial key). `write` is that, as the registers keep it.
@@ -217,6 +248,18 @@ pub(crate) fn head_place(heads: &[Id], order: &[usize], h: Id) -> Option<usize> 
         .binary_search_by(|&i| heads[i].cmp(&h))
         .ok()
         .map(|j| order[j])
+}
+
+/// No links (one allocation for all of them).
+pub(crate) fn no_links() -> Arc<[u32]> {
+    static NONE: OnceLock<Arc<[u32]>> = OnceLock::new();
+    NONE.get_or_init(|| Vec::new().into()).clone()
+}
+
+/// No causes (one allocation for all of them).
+pub(crate) fn no_causes() -> Arc<[Prefix]> {
+    static NONE: OnceLock<Arc<[Prefix]>> = OnceLock::new();
+    NONE.get_or_init(|| Vec::new().into()).clone()
 }
 
 /// No positions (one allocation for all of them).
@@ -270,11 +313,19 @@ impl Op {
         match &self.body {
             Body::Text { .. } => 1,
             Body::Embed { .. } => 2,
-            Body::Delete { .. } => 3,
+            Body::Delete { repeats, .. } => {
+                if repeats.is_empty() {
+                    3
+                } else {
+                    17
+                }
+            }
             Body::Mark { .. } => 4,
             Body::Field { write, .. } => {
                 if write.is_back() {
                     8
+                } else if write.is_yielding() {
+                    15
                 } else {
                     5
                 }
@@ -287,7 +338,15 @@ impl Op {
                 }
             }
             Body::Undo { .. } => 7,
-            Body::Move { .. } => 13,
+            Body::Move {
+                links, releases, ..
+            } => {
+                if links.is_empty() && releases.is_empty() {
+                    13
+                } else {
+                    16
+                }
+            }
             Body::KeyBack { .. } => 14,
         }
     }
@@ -325,7 +384,7 @@ impl Op {
                     + pairs(fields)
                     + head.as_ref().map_or(0, |h| h.len() * 16)
             }
-            Body::Delete { targets } => targets.len() * 24,
+            Body::Delete { targets, repeats } => targets.len() * 24 + repeats.len() * 16,
             Body::Mark {
                 value: v,
                 vv,
@@ -334,9 +393,26 @@ impl Op {
             } => value(v) + vv.len() * 16 + direct.len() * 24,
             Body::Field { write, .. } | Body::MapSet { write, .. } => {
                 write.value().map_or(0, value)
+                    + match write {
+                        Write::Yielding { seen, .. } => seen.len() * 16,
+                        _ => 0,
+                    }
             }
             Body::Undo { targets } => targets.len() * 24,
-            Body::Move { heads, prefix, .. } => heads.len() * 24 + prefix.len() * 16,
+            Body::Move {
+                heads,
+                prefix,
+                links,
+                releases,
+                causes,
+                ..
+            } => {
+                heads.len() * 24
+                    + prefix.len() * 16
+                    + links.len() * 4
+                    + releases.len() * 16
+                    + causes.iter().map(|c| c.len() * 16 + 16).sum::<usize>()
+            }
             Body::KeyBack { .. } => 0,
         };
         std::mem::size_of::<Op>() + 160 + held
@@ -428,7 +504,7 @@ impl Op {
                     }
                 }
             }
-            Body::Delete { targets } => {
+            Body::Delete { targets, .. } => {
                 for r in targets {
                     if !f(Id::new(r.start.peer, r.end() - 1)) {
                         return false;

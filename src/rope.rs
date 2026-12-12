@@ -184,6 +184,38 @@ impl Rope {
         r
     }
 
+    /// A rope of `pieces` in this order, in leaves half full (FORMAT 4, fourth revision: a full
+    /// reorder builds the rope anew, so it leaves no emptied leaves behind).
+    pub fn from_pieces(pieces: Vec<Piece>) -> Rope {
+        let half = LEAF_MAX / 2;
+        let mut leaves: Vec<Leaf> = Vec::with_capacity(pieces.len() / half + 1);
+        let mut it = pieces.into_iter().peekable();
+        loop {
+            let chunk: Vec<Piece> = it.by_ref().take(half).collect();
+            if chunk.is_empty() && !leaves.is_empty() {
+                break;
+            }
+            let mut l = Leaf {
+                pieces: chunk,
+                sums: Sums::default(),
+            };
+            l.sums = l.computed();
+            leaves.push(l);
+            if it.peek().is_none() {
+                break;
+            }
+        }
+        let n = leaves.len() as u32;
+        let mut r = Rope {
+            leaves,
+            order: (0..n).collect(),
+            rank: Vec::new(),
+            fen: Vec::new(),
+        };
+        r.rebuild();
+        r
+    }
+
     fn rebuild(&mut self) {
         let n = self.order.len();
         self.rank = vec![0; self.leaves.len()];
