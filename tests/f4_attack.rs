@@ -224,3 +224,68 @@ fn a_digest_does_not_tell_apart_forks_that_show_the_same() {
     // anything shows it. They are not.
     assert_ne!(dc, dd, "one digest for two forks");
 }
+
+// ----- H9 (g): round 2's m2 (a redo that would act as a removal) --------------------------------
+
+fn sync(a: &mut Doc, b: &mut Doc) {
+    let ua = a.export_since(&b.version());
+    let ub = b.export_since(&a.version());
+    b.import(&ua).unwrap();
+    a.import(&ub).unwrap();
+}
+
+/// H9 round 2's m2, which §R3.13 names and the build has not written: writer A's step clears a
+/// field (plain) and keeps it (yielding); B clears it at the same time; A undoes its step, B undoes
+/// its clear, A redoes. The redo must put back the step's keep (`true`, as with a plain keep), not
+/// write back the step's own clear over it. Both peer orders, both orders of the last sync.
+#[test]
+fn a_redo_of_a_clear_then_keep_puts_back_the_keep() {
+    for (pa, pb) in [(2u64, 3u64), (3, 2)] {
+        for yielding in [true, false] {
+            for late_first in [false, true] {
+                let mut base = new_doc(1);
+                let e = {
+                    let mut t = base.transact();
+                    t.insert(0, "p", InsertMarks::Exact(&[])).unwrap();
+                    t.insert_embed(1, &[("f", Value::Int(5))], InsertMarks::Exact(&[]))
+                        .unwrap()
+                };
+                let mut a = replica(&base, pa);
+                let mut b = replica(&base, pb);
+                {
+                    let mut t = a.transact();
+                    t.set_field(e, "f", Value::Null).unwrap();
+                    if yielding {
+                        t.set_field_yielding(e, "f", Value::Bool(true)).unwrap();
+                    } else {
+                        t.set_field(e, "f", Value::Bool(true)).unwrap();
+                    }
+                }
+                a.close_group();
+                b.transact().set_field(e, "f", Value::Null).unwrap();
+                b.close_group();
+                sync(&mut a, &mut b);
+                assert!(a.undo().unwrap());
+                sync(&mut a, &mut b);
+                assert!(b.undo().unwrap());
+                if late_first {
+                    sync(&mut a, &mut b);
+                }
+                assert!(a.redo().unwrap());
+                sync(&mut a, &mut b);
+                assert_eq!(a.field(e, "f"), b.field(e, "f"));
+                assert_eq!(a.digest(), b.digest());
+                // With a plain keep the redo shows the keep when B's clear was undone before the
+                // redo was made, and the clear by stamp otherwise; a yielding keep may only do
+                // better (it never acts as a removal).
+                if late_first {
+                    assert_eq!(
+                        a.field(e, "f"),
+                        Some(Value::Bool(true)),
+                        "peers {pa},{pb} yielding {yielding}: the redo acted as a removal"
+                    );
+                }
+            }
+        }
+    }
+}
