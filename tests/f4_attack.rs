@@ -289,3 +289,78 @@ fn a_redo_of_a_clear_then_keep_puts_back_the_keep() {
         }
     }
 }
+
+// ----- the rerelease rule's bytes (S.2, "What a release costs") -----------------------------------
+
+fn step(d: &mut Doc, f: impl FnOnce(&mut iw_crdt::Transaction<'_>)) {
+    let mut t = d.transact();
+    f(&mut t);
+    drop(t);
+    d.close_group();
+}
+
+/// HOSTILE-3's bytes in the default suite: one writer links the chain's last part (a move of the
+/// paragraph with it) and releases it (a move of the part alone) `k` times, on a chain of `f` parts.
+/// S.2 has 60 bytes a pair, linear; a release that names again the choices its writer's own
+/// releases still take (the review's "every linked choice", R12REV_RERELEASEALL) makes them
+/// quadratic (1,157,871 B for 1,000 pairs against 59,816 B). Deterministic: bytes, not time. No
+/// default test of the crate held this (f4-check's mutant M2b of `links_to_release` passed them).
+#[test]
+fn links_released_and_relinked_in_turn_write_linear_bytes() {
+    let bytes_of = |k: usize| -> usize {
+        let f = 100;
+        let mut d = new_doc(1);
+        let (x, mut hs) = {
+            let mut t = d.transact();
+            let x = t.insert_head(0, &[], InsertMarks::Exact(&[])).unwrap();
+            t.insert(
+                1,
+                &format!("x{}", "ab".repeat(f + 1)),
+                InsertMarks::Exact(&[]),
+            )
+            .unwrap();
+            let hs: Vec<_> = (0..f)
+                .map(|i| {
+                    t.insert_head(3 + 3 * i, &[], InsertMarks::Exact(&[]))
+                        .unwrap()
+                })
+                .collect();
+            (x, hs)
+        };
+        let z = {
+            let e = d.len();
+            let mut t = d.transact();
+            let z = t.insert_head(e, &[], InsertMarks::Exact(&[])).unwrap();
+            t.insert(e + 1, "zz", InsertMarks::Exact(&[])).unwrap();
+            z
+        };
+        d.close_group();
+        for &h in hs.iter().rev() {
+            let at = d.position_of(h).unwrap().pos;
+            step(&mut d, |t| t.delete(at..at + 1).unwrap());
+        }
+        d.clear_undo();
+        let last = hs.pop().unwrap();
+        let mut w = replica(&d, 2);
+        let v = w.version();
+        for i in 0..k {
+            let to = if i % 2 == 0 {
+                Destination::End
+            } else {
+                Destination::Before(z)
+            };
+            step(&mut w, |t| t.move_sections(&[x, last], to).unwrap());
+            step(&mut w, |t| {
+                t.move_sections(&[last], Destination::End).unwrap()
+            });
+        }
+        w.export_since(&v).len()
+    };
+    let (a, b, c) = (bytes_of(100), bytes_of(200), bytes_of(400));
+    // Linear: each doubling at most x2.3 (the varints grow a little), and at most 80 bytes a pair.
+    assert!(
+        b * 10 <= a * 23 && c * 10 <= b * 23,
+        "bytes {a}, {b}, {c}: not linear"
+    );
+    assert!(c <= 400 * 80, "{c} bytes for 400 pairs");
+}
