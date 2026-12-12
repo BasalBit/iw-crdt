@@ -1008,7 +1008,8 @@ fn read_op(r: &mut Reader<'_>, t: &Tables, limits: &Limits, version: u64) -> Res
                     let mut cs: Vec<Id> = Vec::with_capacity(c);
                     // (Each id checked against those read before it in a set: a crafted list
                     // is read in time linear in its length.)
-                    let mut named: std::collections::HashSet<Id> = std::collections::HashSet::with_capacity(c);
+                    let mut named: std::collections::HashSet<Id> =
+                        std::collections::HashSet::with_capacity(c);
                     for _ in 0..c {
                         let id = read_ref(r, t)?.ok_or_else(|| r.fail("a cause that is none"))?;
                         if !named.insert(id) {
@@ -1020,9 +1021,11 @@ fn read_op(r: &mut Reader<'_>, t: &Tables, limits: &Limits, version: u64) -> Res
                 }
                 let m = r.count(1)?;
                 let mut releases: Vec<Id> = Vec::with_capacity(m);
-                let mut named: std::collections::HashSet<Id> = std::collections::HashSet::with_capacity(m);
+                let mut named: std::collections::HashSet<Id> =
+                    std::collections::HashSet::with_capacity(m);
                 for _ in 0..m {
-                    let id = read_ref(r, t)?.ok_or_else(|| r.fail("a released choice that is none"))?;
+                    let id =
+                        read_ref(r, t)?.ok_or_else(|| r.fail("a released choice that is none"))?;
                     if !named.insert(id) {
                         return Err(r.fail("a choice released twice"));
                     }
@@ -1033,7 +1036,11 @@ fn read_op(r: &mut Reader<'_>, t: &Tables, limits: &Limits, version: u64) -> Res
                 }
                 (links.into(), releases.into(), causes.into())
             } else {
-                (crate::op::no_links(), crate::op::no_prefix(), crate::op::no_causes())
+                (
+                    crate::op::no_links(),
+                    crate::op::no_prefix(),
+                    crate::op::no_causes(),
+                )
             };
             (
                 Body::Move {
@@ -1075,9 +1082,11 @@ fn read_op(r: &mut Reader<'_>, t: &Tables, limits: &Limits, version: u64) -> Res
                 return Err(r.fail("a deletion again that repeats nothing"));
             }
             let mut repeats: Vec<Id> = Vec::with_capacity(n);
-            let mut named: std::collections::HashSet<Id> = std::collections::HashSet::with_capacity(n);
+            let mut named: std::collections::HashSet<Id> =
+                std::collections::HashSet::with_capacity(n);
             for _ in 0..n {
-                let id = read_ref(r, t)?.ok_or_else(|| r.fail("a repeated deletion that is none"))?;
+                let id =
+                    read_ref(r, t)?.ok_or_else(|| r.fail("a repeated deletion that is none"))?;
                 if !named.insert(id) {
                     return Err(r.fail("a deletion repeated twice"));
                 }

@@ -218,6 +218,9 @@ pub(crate) struct Sections {
     /// The settles since the start (each that walked followers again
     /// counts): a map of followers whose `marked` is this one has every follower in `walk_dirty`.
     pub walk_epoch: u64,
+    /// The work the walk forest and the settles of sections have done (elements, pieces and
+    /// followers read, sections keyed again), for tests of cost (`Stats::section_work`).
+    pub work: u64,
     /// FORMAT 4: while reading without the open group, its counters (this replica's own): its
     /// links and releases count as off.
     pub reading_off: Vec<(u64, u64)>,
@@ -245,7 +248,6 @@ pub(crate) struct Sections {
     /// with effect).
     pub released_of: HashMap<Id, Vec<u32>>,
 }
-
 
 /// FORMAT 4: a head that follows: the link in force, and what its key is made from.
 #[derive(Clone, Debug, PartialEq)]
@@ -1082,8 +1084,11 @@ impl Doc {
             let all = std::mem::take(&mut self.sections.walk_all_retarget);
             self.sections.walk_moved.clear();
             self.sections.walk_epoch += 1;
-            let mut ws: Vec<HeadRef> = std::mem::take(&mut self.sections.walk_dirty).into_iter().collect();
+            let mut ws: Vec<HeadRef> = std::mem::take(&mut self.sections.walk_dirty)
+                .into_iter()
+                .collect();
             ws.sort_unstable();
+            self.sections.work += ws.len() as u64;
             for f in ws {
                 let Some(old) = self.sections.follows.get(&f).cloned() else {
                     continue;
@@ -1171,6 +1176,7 @@ impl Doc {
                 }
             }
         }
+        self.sections.work += all.len() as u64;
         let o = self.sections.order.as_ref().expect("built");
         // (Each label read once: sorting by a lookup read two for every comparison, the most of a
         // move's import when thousands of sections follow the moved one.)
@@ -1189,7 +1195,11 @@ impl Doc {
                     let kept = if rewalk.contains(&h) {
                         None
                     } else {
-                        self.sections.follows.get(&h).filter(|f| f.choice == choice).cloned()
+                        self.sections
+                            .follows
+                            .get(&h)
+                            .filter(|f| f.choice == choice)
+                            .cloned()
                     };
                     Some(kept.unwrap_or_else(|| {
                         let (target, start) = self.walk_target(h, pred, st);
@@ -1378,6 +1388,7 @@ impl Doc {
             .filter(|p| p.head())
             .map(|p| (p.peer, p.counter))
             .collect();
+        self.sections.work += heads.len() as u64;
         let sorted = heads
             .windows(2)
             .all(|w| self.cmp_sections(Some(w[0]), Some(w[1])) == Ordering::Less);
@@ -1901,7 +1912,10 @@ impl Doc {
             let mut b = self.sections.links_of.get(h).cloned().unwrap_or_default();
             b.sort_unstable();
             if a != b {
-                return Err(format!("head {}@{}: its links are not the ones noted", h.1, h.0));
+                return Err(format!(
+                    "head {}@{}: its links are not the ones noted",
+                    h.1, h.0
+                ));
             }
         }
         if links.len() != self.sections.links_of.len() {
@@ -1931,7 +1945,11 @@ impl Doc {
                     let hh = hs[i as usize];
                     if let (Some(q), Some(cs)) = (self.known_peer(hh.peer), causes.get(j)) {
                         for &x in cs.iter() {
-                            *by_cause.entry(x).or_default().entry((q, hh.counter)).or_default() += 1;
+                            *by_cause
+                                .entry(x)
+                                .or_default()
+                                .entry((q, hh.counter))
+                                .or_default() += 1;
                         }
                     }
                 }
@@ -2330,7 +2348,10 @@ impl Doc {
             .links_of
             .get(&(q, h.counter))
             .map(|cs| {
-                cs.iter().copied().filter(|c| !self.released_by_own(*c)).collect()
+                cs.iter()
+                    .copied()
+                    .filter(|c| !self.released_by_own(*c))
+                    .collect()
             })
             .unwrap_or_default()
     }
@@ -2510,7 +2531,8 @@ impl Doc {
     pub(crate) fn causes_of_many(&self, hs: &[Id]) -> Vec<Vec<Id>> {
         let mut out: Vec<Vec<Id>> = vec![Vec::new(); hs.len()];
         let mut need: Vec<u32> = vec![0; hs.len()];
-        let mut slots: std::collections::BTreeMap<HeadRef, usize> = std::collections::BTreeMap::new();
+        let mut slots: std::collections::BTreeMap<HeadRef, usize> =
+            std::collections::BTreeMap::new();
         let mut total: u64 = 0;
         for (i, h) in hs.iter().enumerate() {
             let Some(q) = self.known_peer(h.peer) else {
@@ -2723,7 +2745,8 @@ impl Doc {
     }
 
     pub(crate) fn head_visible(&self, h: HeadRef) -> bool {
-        self.locate(h.0, h.1).is_some_and(|at| self.piece(at).visible())
+        self.locate(h.0, h.1)
+            .is_some_and(|at| self.piece(at).visible())
     }
 
     fn head_stamp(&self, h: HeadRef) -> Option<crate::id::Stamp> {
@@ -2840,7 +2863,10 @@ impl Doc {
             // group, under the section that holds its `left` now.)
             let e = self.head_left_elem(h);
             let mut found = false;
-            for at in [Some(o.start), self.left_section_if_moved(h, o.start)].into_iter().flatten() {
+            for at in [Some(o.start), self.left_section_if_moved(h, o.start)]
+                .into_iter()
+                .flatten()
+            {
                 if let Some(set) = self.sections.walk_starts.get_mut(&at) {
                     found = set.remove(e, h);
                     if set.is_empty() {
@@ -2859,7 +2885,11 @@ impl Doc {
                 .or_default()
                 .insert(h);
             let e = self.head_left_elem(h);
-            self.sections.walk_starts.entry(f.start).or_default().insert(e, h);
+            self.sections
+                .walk_starts
+                .entry(f.start)
+                .or_default()
+                .insert(e, h);
             self.sections.follows.insert(h, f);
         }
     }
@@ -2883,7 +2913,9 @@ impl Doc {
             return *n;
         }
         let bound = self.rope.total().heads as usize + 1;
-        let mut path: Vec<(HeadRef, (Option<HeadRef>, Option<HeadRef>, bool))> = Vec::new();
+        // Each: the section, and its step (the section it goes on to, the one that held its `left`, cut from text).
+        type Step = (Option<HeadRef>, Option<HeadRef>, bool);
+        let mut path: Vec<(HeadRef, Step)> = Vec::new();
         let mut v = s;
         loop {
             let step = self.walk_step(v);
@@ -2911,7 +2943,11 @@ impl Doc {
             self.sections.walk.insert(v, node);
             if cut {
                 let e = self.head_left_elem(v);
-                self.sections.walk_kids.entry(left).or_default().insert(e, v);
+                self.sections
+                    .walk_kids
+                    .entry(left)
+                    .or_default()
+                    .insert(e, v);
             }
             last = Some(node);
         }
@@ -3003,7 +3039,12 @@ impl Doc {
     /// forest), and the section its walk starts at. The walk from the section holding `h`'s `left`
     /// reaches `pred` when `pred` is its ancestor in the forest; the target is then the deepest
     /// section on the way down from `pred` whose heads from `pred` on all have stamps above `st`.
-    fn walk_target(&mut self, h: HeadRef, pred: HeadRef, st: crate::id::Stamp) -> (HeadRef, Option<HeadRef>) {
+    fn walk_target(
+        &mut self,
+        h: HeadRef,
+        pred: HeadRef,
+        st: crate::id::Stamp,
+    ) -> (HeadRef, Option<HeadRef>) {
         let start = self.left_section(h);
         let Some(s) = start else {
             return (pred, start);
@@ -3078,9 +3119,15 @@ impl Doc {
             // taken whole and the groups of that part are put back: a head made costs the smaller
             // side of its cut, and the followers of a map are given once a settle.
             let epoch = self.sections.walk_epoch + 1;
-            if let Some(kept) = self.walk_kept_before(cut, h) {
+            let mut spent = 0u64;
+            let kept = self.walk_kept_before(cut, h, &mut spent);
+            self.sections.work += spent;
+            if let Some(kept) = kept {
                 let mut m = self.sections.walk_starts.remove(&cut).expect("noted");
-                let mut back = ByLeft { marked: m.marked, ..ByLeft::default() };
+                let mut back = ByLeft {
+                    marked: m.marked,
+                    ..ByLeft::default()
+                };
                 for k in kept {
                     if let Some(set) = m.by.remove(&k) {
                         back.by.insert(k, set);
@@ -3108,7 +3155,11 @@ impl Doc {
                     }
                 }
             }
-            let src_marked = self.sections.walk_starts.get(&cut).is_some_and(|m| m.marked == epoch);
+            let src_marked = self
+                .sections
+                .walk_starts
+                .get(&cut)
+                .is_some_and(|m| m.marked == epoch);
             for (e, set) in self.walk_taken(false, cut, h) {
                 if !src_marked && self.sections.walk_moved.insert(e) {
                     moved.extend(set.iter().copied());
@@ -3140,6 +3191,7 @@ impl Doc {
         // the new head's `left` and `cut`, or the new head was not cut from text) the walks through
         // them leave `cut` out, or end at the new head: each is walked again for its target.
         let between = self.left_section(h) == cut && self.cut_from_text(h);
+        self.sections.work += (moved.len() + forgotten.len()) as u64;
         for f in moved {
             if !self.sections.walk_dirty.insert(f) && self.sections.walk_retarget.contains(&f) {
                 continue;
@@ -3163,7 +3215,12 @@ impl Doc {
     /// it), when that side is the smaller: the two sides, `cut`'s text and `h`'s section, are read in
     /// turns, a piece or a group of the map at a time, so this costs the smaller of them. `None` when
     /// `h`'s section ends first (the read by what `h` took decides, at the cost of that side).
-    fn walk_kept_before(&self, cut: Option<HeadRef>, h: HeadRef) -> Option<Vec<(u32, u64)>> {
+    fn walk_kept_before(
+        &self,
+        cut: Option<HeadRef>,
+        h: HeadRef,
+        spent: &mut u64,
+    ) -> Option<Vec<(u32, u64)>> {
         let noted = self.sections.walk_starts.get(&cut)?;
         if noted.by.contains_key(&NO_LEFT) {
             return None;
@@ -3189,6 +3246,7 @@ impl Doc {
         let mut acur: Option<(u32, u64, u64)> = None;
         let (mut bspent, mut aspent) = (0usize, 0usize);
         loop {
+            *spent = (bspent + aspent) as u64;
             if bspent <= aspent {
                 bspent += 1;
                 if let Some((q, from, end)) = bcur {
@@ -3263,8 +3321,17 @@ impl Doc {
     /// took, a range of the map each, or by the elements noted, each asked which section holds it,
     /// whichever are fewer: so a head made costs what it takes (a head that takes nothing, made in
     /// the section many walks start at, costs nothing).
-    fn walk_taken(&mut self, kids: bool, cut: Option<HeadRef>, h: HeadRef) -> Vec<((u32, u64), HashSet<HeadRef>)> {
-        let idx = if kids { &self.sections.walk_kids } else { &self.sections.walk_starts };
+    fn walk_taken(
+        &mut self,
+        kids: bool,
+        cut: Option<HeadRef>,
+        h: HeadRef,
+    ) -> Vec<((u32, u64), HashSet<HeadRef>)> {
+        let idx = if kids {
+            &self.sections.walk_kids
+        } else {
+            &self.sections.walk_starts
+        };
         let Some(noted) = idx.get(&cut) else {
             return Vec::new();
         };
@@ -3297,6 +3364,7 @@ impl Doc {
                 }
             }
         }
+        let read = if more { groups } else { pieces.len() } as u64;
         let keys: Vec<(u32, u64)> = if !more {
             let mut ks = Vec::new();
             for (q, a, b) in pieces {
@@ -3316,10 +3384,15 @@ impl Doc {
                 })
                 .collect()
         };
+        self.sections.work += read + keys.len() as u64;
         if keys.is_empty() {
             return Vec::new();
         }
-        let idx = if kids { &mut self.sections.walk_kids } else { &mut self.sections.walk_starts };
+        let idx = if kids {
+            &mut self.sections.walk_kids
+        } else {
+            &mut self.sections.walk_starts
+        };
         let noted = idx.get_mut(&cut).expect("noted");
         let mut out = Vec::with_capacity(keys.len());
         for k in keys {
@@ -3335,7 +3408,12 @@ impl Doc {
 
     /// Forgets section `r` of the walk forest and every section under it (each noted in
     /// `forgotten`); the followers whose walks start there are given (`starts`).
-    fn walk_forget(&mut self, r: HeadRef, forgotten: &mut HashSet<HeadRef>, starts: &mut Vec<HeadRef>) {
+    fn walk_forget(
+        &mut self,
+        r: HeadRef,
+        forgotten: &mut HashSet<HeadRef>,
+        starts: &mut Vec<HeadRef>,
+    ) {
         let mut stack = vec![r];
         while let Some(v) = stack.pop() {
             let Some(n) = self.sections.walk.remove(&v) else {
@@ -3389,7 +3467,10 @@ impl Doc {
                 Some(p) => self.walk_child(p, &self.sections.walk[&p], left, cut, st),
             };
             if *n != want {
-                return Err(format!("walk node {}@{}: {:?} noted, {:?} computed", v.1, v.0, n, want));
+                return Err(format!(
+                    "walk node {}@{}: {:?} noted, {:?} computed",
+                    v.1, v.0, n, want
+                ));
             }
         }
         let flat = |m: &HashMap<Option<HeadRef>, ByLeft>| -> Result<HashMap<Option<HeadRef>, HashSet<HeadRef>>, String> {
@@ -3422,7 +3503,10 @@ impl Doc {
                 && s != f.pred
                 && !self.sections.walk.contains_key(&s)
             {
-                return Err(format!("follower {}@{}: its walk is not in the forest", h.1, h.0));
+                return Err(format!(
+                    "follower {}@{}: its walk is not in the forest",
+                    h.1, h.0
+                ));
             }
         }
         if starts != flat(&self.sections.walk_starts)? {
@@ -3530,7 +3614,13 @@ impl Doc {
                 for d in self.off_cut_left_in(c) {
                     if self.derived_head(d)
                         && !self.sections.follows.contains_key(&d)
-                        && self.reg_state(&RegKey::Place { peer: d.0, counter: d.1 }).1.is_none()
+                        && self
+                            .reg_state(&RegKey::Place {
+                                peer: d.0,
+                                counter: d.1,
+                            })
+                            .1
+                            .is_none()
                         && self.origin_section(d) == Some(x)
                     {
                         out.push(d);
@@ -3562,7 +3652,9 @@ impl Doc {
         }
         left.sort_unstable();
         left.dedup();
-        left.into_iter().map(|f| Id::new(self.peers[f.0 as usize], f.1)).collect()
+        left.into_iter()
+            .map(|f| Id::new(self.peers[f.0 as usize], f.1))
+            .collect()
     }
 
     /// The heads a writer's move of `named` pins first, in the order shown, the last first, each
@@ -3621,9 +3713,12 @@ impl Doc {
         }
         pins.sort_by(|a, b| self.cmp_sections(Some(*b), Some(*a)));
         pins.into_iter()
-            .map(|h| (Id::new(self.peers[h.0 as usize], h.1), self.sections.follows.contains_key(&h)))
+            .map(|h| {
+                (
+                    Id::new(self.peers[h.0 as usize], h.1),
+                    self.sections.follows.contains_key(&h),
+                )
+            })
             .collect()
     }
-
 }
-

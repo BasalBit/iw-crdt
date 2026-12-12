@@ -741,7 +741,11 @@ impl Doc {
             };
             // (A pin of an undone split is a plain move of it alone, tag 13: it releases nothing. A
             // pin of a section that follows releases its links, those its writer has seen.)
-            let releases = if follower { self.links_to_release(f) } else { Vec::new() };
+            let releases = if follower {
+                self.links_to_release(f)
+            } else {
+                Vec::new()
+            };
             let r = self.local_move_one(&[f], to_f, Vec::new(), releases, Vec::new());
             if let Err(e) = r {
                 self.take_back_to(mark);
@@ -769,7 +773,11 @@ impl Doc {
         let asked: Vec<Id> = seen.iter().map(|&i| heads[i]).collect();
         for (&i, cs) in seen.iter().zip(self.causes_of_many(&asked)) {
             #[cfg(debug_assertions)]
-            assert_eq!(cs, self.causes_of(heads[i]), "the causes asked at once are the causes asked one by one");
+            assert_eq!(
+                cs,
+                self.causes_of(heads[i]),
+                "the causes asked at once are the causes asked one by one"
+            );
             if cs.is_empty() {
                 continue;
             }

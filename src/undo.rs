@@ -549,12 +549,18 @@ impl Doc {
         // FORMAT 4: the group's links and releases count as off while it is read without.
         let off: Vec<(u64, u64)> = ops.iter().chain(chosen.iter()).copied().collect();
         self.sections.reading_off = off.clone();
-        self.dirty_linking(self.me, &off.iter().map(|&(c, l)| (c, c + l)).collect::<Vec<_>>());
+        self.dirty_linking(
+            self.me,
+            &off.iter().map(|&(c, l)| (c, c + l)).collect::<Vec<_>>(),
+        );
         self.settle_sections();
         let out = f(self);
         self.reading = None;
         self.sections.reading_off.clear();
-        self.dirty_linking(self.me, &off.iter().map(|&(c, l)| (c, c + l)).collect::<Vec<_>>());
+        self.dirty_linking(
+            self.me,
+            &off.iter().map(|&(c, l)| (c, c + l)).collect::<Vec<_>>(),
+        );
         for &(c, l) in &ops {
             self.toggle(self.me, c, c + l, true);
         }
@@ -601,7 +607,10 @@ impl Doc {
                         let s = (*counter).max(op.id.counter);
                         let n = (counter + len).min(op.end()) - s;
                         match &op.body {
-                            Body::Delete { targets, repeats: rp } => {
+                            Body::Delete {
+                                targets,
+                                repeats: rp,
+                            } => {
                                 named.extend(targets.iter().copied());
                                 repeats.push((op.id, rp.clone()));
                             }

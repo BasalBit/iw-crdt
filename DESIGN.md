@@ -107,6 +107,17 @@ writer took back. A redo (`Doc::redo_shows`) withdraws nothing any more and show
 had hidden it, unless another replica chose since, or a choice of another later than the group's stands (one that stood
 under a third replica's choice that has been taken back since counts: a redo never puts its older value over it).
 
+**Yielding writes** (format 4, `set_field_yielding`, tag 15 `FieldYield`): a write that carries its writer's version
+vector and stands only while no **firm** write (a plain `Field`, or a back of one) it had not seen stands, whatever the
+stamps say. It is for a flag that keeps something only while nobody removed it meanwhile (an editor's "keep this
+paragraph a heading" against a concurrent removal): decided without the clocks, which a writer can push. A yielding
+write below its writer's last one in the same register (an earlier write of its peer that is not void with a larger
+Lamport time, or a version that gives a peer more) is **void**, the same everywhere: no writer makes one, it keeps a
+register's reading linear in its writers (each writer's last yielding write that is on decides for it), and the
+comparison of Lamport times is strict, so a writer's own writes at the cap of the clock still follow each other. Undo
+and redo read a yielding write through the same rule: a void one is never in force, never a rival and never what a
+redo puts back; one is never firm, so it holds nothing down.
+
 Plain "the largest enabled write" without backs was not enough: an old value with a large stamp would come back over a
 concurrent change with a small one when the write between them is undone; the backs say what each undo decided. Until
 0.1.0 was released a register showed its write with the largest stamp, whether undone or not, and two undos that crossed
@@ -210,6 +221,38 @@ head and the elements after it in the list up to the next head.
   section is visible; reading without the open group shows the sections where they would be without it.
 - **Changes**: `Change::Move { from, len, to, head }` for every section the order shown moves (a move, its undo or
   redo, an import of one, a section whose key changed with what it follows), or a `Reset` when many move at once.
+
+**Links** (format 4). Two people can see one unit as different sections: one saw a part joined into a paragraph (its
+head deleted) or a split undone, the other had not, so one moves the paragraph with the part and the other the
+paragraph alone, or the part alone. By the register rule alone the later move wins each section it names, and the
+paragraph ends at two places. So a move that names a hidden section right after the section before it **links** it
+(tag 16 `MoveLinked`): with the link it names what hid the section (its **causes**: the head itself when its making was
+undone, the deletions that named it when it was joined; a redo that deletes again writes a `DeleteAgain`, tag 17,
+naming the first deletion of its chain, so a cause is always a root). A link holds only while one of its causes still
+hides the section, and while it holds, is on, is not released and the earlier section is before it in the list, the
+section shows the **followed key**: right after the part of the earlier section's text it goes on from (the
+**target**, found by a walk over the sections cut from that text since), whatever its place register shows. The newest
+such link decides. A shown section never follows. A linked choice takes the position of the head it is linked to, so
+when a link stops holding nothing moves that did not move since. Writers keep links honest: a move that names a
+section and does not link it releases every linked choice of it its writer has (one another writer's release takes
+too, since that release may be undone; not one its own release takes), a move takes only the sections it names (with
+the undone splits derived from them) and releases the links of a section that follows one it takes and that it does
+not name, and pins, where they are shown, the undone splits and followers of what it takes that stand in another
+paragraph. A head made after a follower's text is cut from it and carries the followed key's positions, so it is shown
+right after the follower and follows nothing. What still ends at two places, or loses a move, is listed in README
+guarantee 6 and held by `tests/format4/`.
+
+**How a replica computes the targets.** Every follower's walk is read in a **walk forest**: each section a walk passes
+is stored once, with a jump pointer (Myers's skew-binary rule), so a target is found in O(log² d). Under each section
+the forest's nodes and the followers whose walks start there are kept by the element their own `left` names (an
+ordered map), so a head made reads only what it takes: when the part of the section before the new head is smaller
+than the new head's section, the map is taken whole and that part's groups are given back (the two sides read in
+turns, so a head costs the smaller side); otherwise the pieces of the new head's section each read a range of the map.
+The followers it took start at the new head at once, as groups, and are walked again at the settle only where their
+target can have changed (all of them when a second head is made before the settle, or when the head was not cut from
+text). A full reorder builds the rope anew. `check_invariants` holds the forest against the rule's own walk.
+`Stats::section_work` counts the work, for tests that hold its growth: an import of many heads before many walks is
+linear; the same one update at a time is linear an import and quadratic in all, the accepted cost (README, "Limits").
 
 **Why it converges.** The list and each gap's list are each a function of their insertions (FugueMax, as for text;
 the labels that keep their orders in memory are a replica's own and are only compared, never written or read as
@@ -341,7 +384,11 @@ visits the copies made of it.
 The decoder (`codec.rs`) checks every read, reserves nothing a count cannot justify by the bytes left, and does not
 recurse; the whole input is decoded, and what is known compared, before anything is applied. Ids, Lamport times and undo
 counts are below 2^53, and a local Lamport time stays in that range however far another writer pushed it. An
-operation whose references are of the wrong kind has no effect, the same everywhere. What a server adds:
+operation whose references are of the wrong kind has no effect, the same everywhere. A yielding field write below its
+writer's last one in the same register (an older version or clock than the writer had) is void, the same everywhere:
+no writer makes one, and it keeps a register's reading linear in its writers. A link's cause that hides nothing, a
+repeated deletion that is no root and a release of what is no linked choice have no effect; every list of tags 16 and
+17 is checked for repeats in a set when it is decoded. What a server adds:
 `ImportPolicy::RejectIfPending` (a client sends causes with effects), `update_info` (whose operations these
 are), `Limits::max_lamport_ahead`, its own bound on the rate of updates.
 
@@ -360,6 +407,10 @@ moved section, a style at the same time as a move, a section moved while its mak
 first section, changes and cursors, crafted operations) in both peer orders, and random sessions of every operation
 with moves of one to three sections, delivered in random orders and reloaded, each step checked against the
 invariants and the change sets applied to a mirror. `Doc::check_invariants` recounts what the structures cache.
+`tests/format4.rs`: links (the worked cases, the accepted cases held as they end, the refusals and the rules without
+effect, version 3 input, `Doc::follows`, tags 15 to 17 in one update, the judge's named races, and the work of the
+hostile shapes held by `Stats::section_work`; the long races and timings ignored). `tests/yielding.rs`: yielding
+writes (the void rule's crafted cases, the clock at its cap, an abandoned transaction, random crafted sessions).
 `tests/suite/fuzzed.rs` keeps what the fuzz targets found, and `tests/suite/hostile.rs` each check of the decoder at
 its edge and what an import that drops an operation leaves waiting. `fuzz/` (not part of the crate) holds six
 coverage-guided targets (cargo-fuzz): bytes as an update, as a batch, as a snapshot and as what a server reads first,

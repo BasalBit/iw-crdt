@@ -1,5 +1,35 @@
 # Changelog
 
+## 0.2.0, not yet released
+
+Format version 4. 0.2.0 writes version 4 and reads 1 to 4; 0.1.0 refuses version 4 whole
+(`Error::UnsupportedFormat { version: 4 }`), so every replica of a document must be 0.2.0 before
+any writes with it. Version 3 input reads as 0.1.0 reads it.
+
+- **A part joined into a paragraph moves with it** (README guarantee 6, FORMAT.md "Links"). A move
+  that names a hidden section right after the section before it links it (tag 16, `MoveLinked`,
+  with the causes that hid it and the linked choices it releases); a redo that deletes a head again
+  writes a deletion again (tag 17, `DeleteAgain`). Two moves of one paragraph by people who saw it
+  as different sections (one saw a join or an undone split the other had not) no longer leave it
+  at two places, but in the cases guarantee 6 lists. Moves pin the undone splits and followers they
+  would otherwise carry across a paragraph. `Doc::follows(head)` says which section a hidden one
+  follows. Nothing changes in the API a caller writes with: `move_sections`, `undo` and `redo`
+  write the new operations themselves.
+- **Yielding field writes** (`Transaction::set_field_yielding`, tag 15, `FieldYield`): a write that
+  gives way to a plain write of the field its writer had not seen, decided by versions and not by
+  clocks. A yielding write below its writer's last in the register is void (the Lamport times
+  compared strictly).
+- **`digest` reads the ids of what is shown** as well as the content, so two replicas that hold
+  one operation of an id each and differ only in which of two equal elements is shown are told
+  apart, as guarantee 1 says. Digests of 0.2.0 differ from 0.1.0's for the same document.
+- **`Stats::section_work`**: a count of the work the order of sections has cost a replica, for
+  tests that hold a cost's growth.
+- **Known costs** (README, "Limits"): imported one update at a time, moves that leave many
+  followers waiting cost each import in proportion to the followers and quadratic in all (40 s at
+  8,000 in release); heads made one at a time right before many walks' starts likewise (a paste of
+  2,000 paragraphs there: 9 s). An import of a part's move on a book with a paragraph of 1,000
+  joined parts: about 4 ms (0.1.0: 0.02 ms).
+
 ## 0.1.0, 2026-12-04
 
 The first version.

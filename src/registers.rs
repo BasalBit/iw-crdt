@@ -243,7 +243,14 @@ impl Doc {
     /// off and `on` as on: a choice that does not yield, or a back that stands whose value comes
     /// from such a choice or from what the register was before any write. (What a yielding choice
     /// yields to; it depends on undo counts alone.)
-    fn firm_stands_as(&self, k: Option<&RegKey>, r: &Reg, rec: u32, off: &[u64], on: &[u64]) -> bool {
+    fn firm_stands_as(
+        &self,
+        k: Option<&RegKey>,
+        r: &Reg,
+        rec: u32,
+        off: &[u64],
+        on: &[u64],
+    ) -> bool {
         if !self.on_as(self.write_id(rec, k), off, on) {
             return false;
         }
@@ -268,7 +275,13 @@ impl Doc {
 
     /// As [`firm_summary`](Doc::firm_summary), this peer's counters `off` taken as off and `on`
     /// as on.
-    fn firm_summary_as(&self, k: Option<&RegKey>, r: &Reg, off: &[u64], on: &[u64]) -> Vec<(PeerId, u64)> {
+    fn firm_summary_as(
+        &self,
+        k: Option<&RegKey>,
+        r: &Reg,
+        off: &[u64],
+        on: &[u64],
+    ) -> Vec<(PeerId, u64)> {
         let mut out: Vec<(PeerId, u64)> = Vec::new();
         for &f in &r.writes {
             if !self.firm_stands_as(k, r, f, off, on) {
@@ -484,7 +497,12 @@ impl Doc {
     /// of each writer only the last that is on is judged; it stands exactly when one of them
     /// does, and then its stamp is their largest. Every other write is judged as it is (a back of
     /// a yielding choice by its choice).
-    fn shown_rec_by_writer(&self, k: Option<&RegKey>, r: &Reg, firm: &[(PeerId, u64)]) -> Option<u32> {
+    fn shown_rec_by_writer(
+        &self,
+        k: Option<&RegKey>,
+        r: &Reg,
+        firm: &[(PeerId, u64)],
+    ) -> Option<u32> {
         let mut best: Option<(Stamp, u32)> = None;
         let take = |best: &mut Option<(Stamp, u32)>, rec: u32| {
             let s = self.log.get(rec).stamp();
@@ -986,7 +1004,9 @@ impl Doc {
                         let op = self.log.get(w);
                         let at = last.binary_search_by_key(&op.id.peer, |x| x.0);
                         let void = at.is_ok_and(|i| {
-                            let Some(Write::Yielding { seen: was, .. }) = self.write_of(last[i].1, None) else {
+                            let Some(Write::Yielding { seen: was, .. }) =
+                                self.write_of(last[i].1, None)
+                            else {
                                 return false;
                             };
                             self.log.get(last[i].1).lamport > op.lamport
@@ -1148,7 +1168,10 @@ impl Doc {
         if !self.is_mine(self.reg_state(&e.key).1, &e.ops) {
             return PutBack::Leave;
         }
-        if self.rivals(&e.key, r, e.first, &e.ops, &[]).next().is_some()
+        if self
+            .rivals(&e.key, r, e.first, &e.ops, &[])
+            .next()
+            .is_some()
             || self.in_force_again(r, e)
         {
             return PutBack::Put(self.below(&e.key, r, u32::MAX, &e.ops));

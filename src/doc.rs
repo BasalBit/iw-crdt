@@ -138,6 +138,10 @@ pub struct Stats {
     pub undo_bytes: usize,
     /// Steps that went past [`UndoLimits`] (the oldest first) and can no longer be undone.
     pub undo_dropped: u64,
+    /// The work the order of sections has cost this replica since it was made or loaded: the
+    /// elements, pieces and followers a head made read, the followers walked again, the sections
+    /// keyed again. A count, not a time, for tests that hold a cost's growth.
+    pub section_work: u64,
 }
 
 /// A collaborative rich-text document: one sequence of characters and
@@ -1337,7 +1341,7 @@ impl Doc {
         // holds its pieces): two replicas that hold one operation of an id each, whose documents
         // differ only in which element is shown, are told apart too (0.2.0).
         let mut run: Option<(u64, u64, u64)> = None;
-        let mut flush = |h: &mut Digest, r: (u64, u64, u64)| {
+        let flush = |h: &mut Digest, r: (u64, u64, u64)| {
             h.byte(6);
             for x in [r.0, r.1, r.2] {
                 x.to_le_bytes().iter().for_each(|b| h.byte(*b));
@@ -1389,6 +1393,7 @@ impl Doc {
             redo_steps: self.undo.redo.len(),
             undo_bytes: self.undo.bytes(),
             undo_dropped: self.undo.dropped(),
+            section_work: self.sections.work,
         }
     }
 

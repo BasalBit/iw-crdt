@@ -5,8 +5,8 @@ document, formatting as marks with an expand rule per key, last-writer-wins fiel
 sections that move as themselves, undo of one's own changes, sync by version vectors and binary
 updates.
 
-No dependency, `#![forbid(unsafe_code)]`, MIT (`LICENSE`). Version 0.1.0, released on crates.io
-on 2026-12-04 (`CHANGELOG.md`, "Status" below).
+No dependency, `#![forbid(unsafe_code)]`, MIT (`LICENSE`). Version 0.2.0, format version 4
+(`CHANGELOG.md`, "Status" below); 0.1.0, format version 3, was released on crates.io on 2026-12-04.
 
 ## How it compares with Yrs and Loro
 
@@ -91,11 +91,11 @@ From crates.io:
 
 ```toml
 [dependencies]
-iw-crdt = "0.1"
+iw-crdt = "0.2"
 ```
 
-A minor release before 1.0 may change the format ("Format stability"), so `"0.1"` never takes a
-0.2 by itself. For a commit that is not released yet, depend on the repository, pinned to that
+A minor release before 1.0 may change the format ("Format stability"), so `"0.2"` never takes a
+0.3 by itself (and `"0.1"` never took 0.2). For a commit that is not released yet, depend on the repository, pinned to that
 commit so that a build does not change under you:
 
 ```toml
@@ -157,7 +157,10 @@ wire format; DESIGN.md is how it works and why.
   and `field_source` who chose the value shown; `embeds_with_field` which embeds have a field of a
   name written. A field of an embed that is not shown is no effect of a step by itself.
   `plain_embeds` counts the embeds that are no heads of sections, in whatever state (O(1)): a
-  function of the operations, the same on every replica that has them.
+  function of the operations, the same on every replica that has them. A field can also be written
+  **yielding** (`set_field_yielding`, format 4): it gives way to a plain write of the field its
+  writer had not seen, whatever the clocks say (a flag that keeps something only while nobody
+  removed it meanwhile).
 - **Sections that move as themselves**: an embed inserted as a head (`insert_head`, a paragraph's
   marker) starts a section, which runs to the next head; `move_sections` shows sections at another
   place without copying anything. What anybody types into a section while it moves goes with it,
@@ -165,7 +168,9 @@ wire format; DESIGN.md is how it works and why.
   rule of a register (a move somebody else moved on is left), and what an undo or a redo brings
   back inside it comes back there. `Change::Move` says what an editor moves. `insert_after` (and
   `insert_head_after`, `insert_embed_after`) writes right after any element, deleted or not, so
-  what is written at the start of a section whose head is deleted stays in that section.
+  what is written at the start of a section whose head is deleted stays in that section. A part
+  joined into a paragraph moves with it (format 4: a move links it, guarantee 6), and
+  `Doc::follows` says which section a hidden one follows.
 - **Copies**: an insertion that says which elements it copies (`insert_copy`,
   `insert_embed_copy`): a move of text that is no section, or of a paragraph of a document made
   without heads, as a deletion and an insertion of copies.
@@ -199,7 +204,8 @@ Each is tested (the crate's `tests/`, which need no other crate).
    that holds both is refused whole (also where one of them would wait), and one that differs from
    what was integrated of its id meanwhile (it waited, or one that waited took its counters first in
    the same import) is dropped whole when it is ready; replicas that hold one each and have not met
-   the other's are told apart by `digest`.
+   the other's are told apart by `digest` (which reads the ids of what is shown too, so two that
+   differ only in which of two equal elements is shown are told apart).
 2. **No interleaving** of two people typing at one place, forwards or backwards (YjsMod's rule for
    the order, tested against a naive implementation of it).
 3. **Formatting follows its rule and what its writers saw**, never peer ids: which concurrent text
@@ -237,18 +243,50 @@ Each is tested (the crate's `tests/`, which need no other crate).
    its position; a section is named in two bytes or more, so up to about 300 bytes a byte of such a move),
    beside about a megabyte whatever the input. A move's prefix is kept once, whatever the number of its
    sections. What a replica took it can load again, with the limits it had.
-6. **A section moves as itself** (`move_sections`): every element is in exactly one section and
-   every section is shown once, so a move duplicates and loses nothing, also when several people
-   move overlapping sets of sections at once (one place each, the later move's; a move's sections
-   win or lose together). What is typed into a section, deleted or undone in it, or styled in it,
-   at the same time as its move or later, is where the section is. An undo of a move that is in
-   force shows the section where another's move of it that stands put it, else where it was; one
-   that somebody else moved on, or that a concurrent move overrode, changes nothing; a redo shows
-   the move again unless another moved the section since. A section whose head's insertion is
-   undone and that was cut from the text of another section (an undone split) is shown right after
-   the section it was cut from (the later part of it, when the text before it was split again
-   since), wherever that is, unless another's move of it stands. No cycle can arise: a section's place never refers to
-   where another is shown.
+6. **A section moves as itself** (`move_sections`): every element is in exactly one section and every section is
+   shown once, so a move duplicates and loses nothing, also when several people move overlapping sets of sections
+   at once (one place each, the later move's; a move's sections win or lose together). What is typed into a
+   section, deleted or undone in it, or styled in it, at the same time as its move or later, is where the section
+   is. An undo of a move that is in force shows the section where another's move of it that stands put it, else
+   where it was; one that somebody else moved on, or that a concurrent move overrode, changes nothing; a redo shows
+   the move again unless another moved the section since. A section whose head's insertion is undone and that was
+   cut from the text of another section (an undone split) is shown right after the section it was cut from (the
+   later part of it, when the text before it was split again since), wherever that is, unless another's move of it
+   stands.
+
+   **A part joined into a paragraph moves with it** (format version 4). A move that names a section hidden by a
+   join its writer saw, or by the undo of the split that made it, right after the section it goes on, links it to
+   that section. While what hid it still hides it, it is shown right after the text it goes on from, wherever that
+   is. So when one person moves a paragraph with a part they saw joined into it, and another, who had not seen the
+   join, moves the paragraph or the part alone at the same time, the paragraph stays whole at the first person's
+   place, in every order.
+
+   These end otherwise, as they would without links (each held by a named test, `tests/format4/`).
+
+   The paragraph ends at two places:
+   - when the part's section was before its paragraph's in the order of the elements (an earlier move put the part
+     after its paragraph), and the move of the person who had not seen the join is the later: a link never points
+     back;
+   - when the join is undone, or the split that made the part is redone, after the two moves, and the move of the
+     person who had not seen the join is the later;
+   - when the person who moved it whole undoes that move: the link goes with it.
+
+   A move is lost:
+   - When the join is redone (or the split undone again), a move of the part by somebody who saw the join undone and
+     had not seen the move of the paragraph is lost: the link comes back, and the part goes with its paragraph.
+   - A move pins, where they are shown, the undone splits and joined parts of what it moves that stand in another
+     paragraph. A move of such a section by somebody who had not seen the pin is lost when the pin is the later.
+   - A move of a hidden part alone, made at the same time as a move of its paragraph by another who also saw the
+     join, is lost: the part stays with its paragraph, in every order.
+
+   A paragraph is cut when somebody who had not seen its move splits it at the same time: the text after the split
+   stays, and the parts joined into the paragraph after the split stay with it or go with the paragraph, by the
+   order of the two. (An editor that keeps a page break or a heading after the half that stays sees the joined
+   part's text there, and a heading inserted before that break takes it: a session of the editor's random checks,
+   481,703,945, ends so, and the owner accepted it as this case.)
+
+   No cycle can arise: a section's place refers to where another is shown only by a link, and only to a section
+   before it in the order of the elements.
 
 ## Limits
 
@@ -273,12 +311,22 @@ Each is tested (the crate's `tests/`, which need no other crate).
   the same time (a join) shows its text with what is shown before its new place; text typed at the
   end of a section at the same moment as a head inserted there may go with the new section. And a
   section that was joined into a moved one keeps its own place when the move is undone.
-- **Two moves that name different sets of sections for what one user sees as one unit** (one
-  mover saw a split undone or a join that the other had not seen, so one names two sections where
-  the other names one), made at the same time, can leave those sections at two places: the later
-  move wins each section it names, and a section only one of them names follows that one. Nothing
-  is lost or duplicated. A fix is being designed; because it changes what the operations of a move
-  mean, it will come with a new format version ("Format stability").
+- **Two moves that name different sets of sections for what one user sees as one unit** are mended
+  by links (format 4, guarantee 6), except in the cases guarantee 6 lists. In random races of two or
+  three movers against a writer's history (100,000 sessions), 4 and 5 sessions end with a mover's
+  paragraph cut that 0.1.0's rule leaves whole, and 31 and 47 with any paragraph cut (the concurrent
+  split of guarantee 6).
+- **What links cost** (release builds, measured when they were designed). Imported one update at a
+  time, the moves of F writers who each moved one paragraph with another of its joined parts re-key
+  the paragraph's followers at every import: each import is linear in F, and their total is
+  quadratic (40 s for 8,000 followers waiting one by one; in one batch it costs what 0.1.0's does).
+  Heads made one at a time right before where many followers' walks start change every follower's
+  target, so each costs F (22 ms a head at 8,000 followers; a paste of 2,000 paragraphs there, which
+  settles after each, 9 s). An import of another's move of a part on a book of 10,000 paragraphs
+  costs about 4 ms with a paragraph of 1,000 joined parts (0.1.0: 0.02 ms), and a chain of 3,000 cuts
+  in a moved paragraph 28 ms (0.1.0: 12 ms). Tests hold the growth of each by a count of the work
+  (`Stats::section_work`), so none can grow worse unnoticed. A close of a step in a register with many
+  yielding writes reads its writes.
 - **Keys grow** by one component per move into the run of sections split from one moved section;
   a key has at most 64 components (a constant of the format), past which a move is refused
   (`LimitKind::KeyDepth`). Ordinary editing stays at one to five.
@@ -320,14 +368,14 @@ Each is tested (the crate's `tests/`, which need no other crate).
   start with an embed of 13 fields: 43 ms).
 - **An undo of a mark lets an older value of the same key show again**, also one older than a
   concurrent one, when the mark that won is taken away.
-- The wire is its own, not Yjs's or Automerge's (format version 3; versions 1 and 2, which have no
-  sections, and version 1 no copies, are still read).
+- The wire is its own, not Yjs's or Automerge's (format version 4; versions 1 to 3 are still read:
+  version 3 is 0.1.0's, versions 1 and 2, which have no sections, and version 1 no copies).
 
 ## Format stability
 
 What a replica writes (updates, snapshots, version vectors, cursors) is a format of its own,
-FORMAT.md, with a version number in every update and snapshot. 0.1.0 writes version 3 and reads 1,
-2 and 3.
+FORMAT.md, with a version number in every update and snapshot. 0.2.0 writes version 4 and reads 1
+to 4; 0.1.0 wrote version 3 and reads 1 to 3, and refuses version 4 whole.
 
 - **A reader refuses a version newer than its own** (`Error::UnsupportedFormat`) and never guesses.
   How a version reads the ones before it is written in FORMAT.md (version 3 reads versions 1 and 2
@@ -340,6 +388,10 @@ FORMAT.md, with a version number in every update and snapshot. 0.1.0 writes vers
   laid out.
 - **Until 1.0.0** a minor release (0.1 to 0.2) may move to a new format version; its CHANGELOG
   says what changed and which versions it still reads.
+- **Version 4 is the format of 0.2.0**: it adds a yielding field write, moves with links and
+  deletions again (tags 15, 16 and 17). An input of version 1 to 3 holds none of them and reads as
+  0.1.0 reads it; a document that mixes operations of both versions reads alike on every replica of
+  0.2.0 (a 0.1.0 replica refuses the version 4 updates, so it cannot read it otherwise).
 - **Version 3 is the format of 0.1.0**, the first release; versions 1 and 2 were never released.
   What the three mean is what 0.1.0 does with them. Before the release their meaning changed
   without a new number (the rule of registers, which 0.1.0 applies to all three; a copy's marks),
@@ -352,7 +404,8 @@ FORMAT.md, with a version number in every update and snapshot. 0.1.0 writes vers
 
 ## Status
 
-0.1.0, released on crates.io on 2026-12-04, the first release. Written and tested in 2026 as the
+0.2.0 (format 4: links, yielding field writes, a digest that reads the ids shown). 0.1.0 was
+released on crates.io on 2026-12-04, the first release. Written and tested in 2026 as the
 engine of a writing app's sync, alone and behind that app's editor; nothing in it is about the app.
 
 What was tested, and how:
