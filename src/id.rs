@@ -15,8 +15,9 @@ pub const MAX_ID: u64 = (1u64 << 53) - 1;
 /// at a time; two writers with one id fork the document (their operations have
 /// the same ids). Where two operations of one id meet, the import is refused
 /// (`Error::Conflict`); replicas of one version that have not met their
-/// difference are told apart by [`Doc::digest`](crate::Doc::digest). A peer that
-/// goes on from a state older than what it had sent is two writers.
+/// difference are told apart by [`Doc::digest`](crate::Doc::digest) once their
+/// documents differ (a fork that shows nothing different yet has one digest).
+/// A peer that goes on from a state older than what it had sent is two writers.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub struct PeerId(u64);
 

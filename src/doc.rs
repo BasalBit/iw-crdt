@@ -1301,7 +1301,9 @@ impl Doc {
     /// the embeds' fields, the maps, and the ids of the elements shown): the same on replicas that hold the same
     /// document. Two replicas of one version with two digests have forked (two
     /// writers with one peer id, an operation crafted to do it), which nothing
-    /// else says. Not a cryptographic hash. O(n).
+    /// else says. A fork that shows nothing different yet (its operations differ
+    /// only in text deleted since, or a value written over since) has one digest
+    /// until something shows the difference. Not a cryptographic hash. O(n).
     pub fn digest(&self) -> u64 {
         let mut h = Digest(0xcbf2_9ce4_8422_2325);
         // Runs of equal marks are one, however the replica holds them.

@@ -175,16 +175,15 @@ fn a_digest_has_no_false_difference_between_converged_replicas() {
     assert_eq!(replica(&a, 5).digest(), a.digest());
 }
 
-/// **Fails on purpose (f4-check finding).** README guarantee 1 says that replicas that hold one
-/// operation of one id each "are told apart by `digest`". The digest reads what is shown, so two
-/// forks whose operations differ only in what is not shown (here: one writer on two replicas types
-/// a character and deletes it, `x` on one, `y` on the other: one version, one document) have one
-/// digest, until something shows the difference: here an undo of the deletion by peer 7 on one fork,
-/// taken by both, which shows `x` on one replica and `y` on the other. Run with
-/// `cargo test --test f4_attack -- --ignored`.
-#[test]
-#[ignore = "fails on purpose: a fork that shows nothing different has one digest (README guarantee 1 says told apart)"]
-fn a_digest_does_not_tell_apart_forks_that_show_the_same() {
+/// README guarantee 1, as narrowed for 0.2.0 (the f4-check finding): replicas that hold one
+/// operation of one id each are told apart by `digest` when their documents differ. A fork that
+/// shows nothing different yet has one digest, because the digest reads what is shown and one
+/// document gives one digest. Here one writer (peer 7) on two replicas types a character and
+/// deletes it, `x` on one and `y` on the other: one version, one document, one digest. Then
+/// something shows the difference (peer 7 undoes its deletion on one fork, and both replicas take
+/// the undo), and the digests differ. Where the two forks' operations meet, the second is refused.
+/// `y_at` is where `y` is typed: elsewhere, and at the place of `x`.
+fn a_fork_shows_in_the_digest_once_its_documents_differ(y_at: usize) {
     let mut a = new_doc(1);
     a.transact()
         .insert(0, "abc", InsertMarks::Exact(&[]))
@@ -199,30 +198,49 @@ fn a_digest_does_not_tell_apart_forks_that_show_the_same() {
     c.transact().delete(1..2).unwrap();
     c.close_group();
     d.transact()
-        .insert(2, "y", InsertMarks::Exact(&[]))
+        .insert(y_at, "y", InsertMarks::Exact(&[]))
         .unwrap();
     d.close_group();
-    d.transact().delete(2..3).unwrap();
+    d.transact().delete(y_at..y_at + 1).unwrap();
     d.close_group();
     assert_eq!(c.version(), d.version());
     assert_eq!(c.text(), "abc");
     assert_eq!(d.text(), "abc");
-    let (dc, dd) = (c.digest(), d.digest());
+    assert_eq!(c.digest(), d.digest(), "one document, one digest");
     let mut e = replica(&a, 3);
     let mut f = replica(&a, 4);
     e.import(&c.export_since(&v)).unwrap();
     f.import(&d.export_since(&v)).unwrap();
-    // What is shown later tells them apart: peer 7 undoes its deletion on c; both take it.
+    assert_eq!(e.digest(), f.digest(), "the fork shows nothing yet");
+    // Where the two forks' operations meet, the second is refused (Error::Conflict).
+    let (mut g, mut h) = (replica(&e, 5), replica(&f, 6));
+    assert!(matches!(
+        g.import(&d.export_since(&v)),
+        Err(Error::Conflict(_))
+    ));
+    assert!(matches!(
+        h.import(&c.export_since(&v)),
+        Err(Error::Conflict(_))
+    ));
+    // Something shows the difference: peer 7 undoes its deletion on c, and both take it.
     let before = c.version();
     assert!(c.undo().unwrap());
     let u = c.export_since(&before);
     e.import(&u).unwrap();
     f.import(&u).unwrap();
+    assert_eq!(e.version(), f.version());
     assert_ne!(e.text(), f.text(), "the fork shows now");
-    assert_ne!(e.digest(), f.digest());
-    // README guarantee 1: told apart while each holds its own operation of the id, before
-    // anything shows it. They are not.
-    assert_ne!(dc, dd, "one digest for two forks");
+    assert_ne!(e.digest(), f.digest(), "and the digest tells it");
+}
+
+#[test]
+fn a_fork_typed_elsewhere_shows_in_the_digest_once_its_documents_differ() {
+    a_fork_shows_in_the_digest_once_its_documents_differ(2);
+}
+
+#[test]
+fn a_fork_typed_at_one_place_shows_in_the_digest_once_its_documents_differ() {
+    a_fork_shows_in_the_digest_once_its_documents_differ(1);
 }
 
 // ----- H9 (g): round 2's m2 (a redo that would act as a removal) --------------------------------

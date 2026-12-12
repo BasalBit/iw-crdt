@@ -187,7 +187,7 @@ wire format; DESIGN.md is how it works and why.
   to apply.
 - **Sync**: `version`, `export_since`, `import` (any order, repeated, partial, in batches),
   `snapshot`, jobs that make the bytes off the caller's lock; `update_info` (what a server looks at
-  before it takes an update), `digest` (tells a fork).
+  before it takes an update), `digest` (tells a fork whose documents differ).
 
 ## Guarantees
 
@@ -204,8 +204,11 @@ Each is tested (the crate's `tests/`, which need no other crate).
    that holds both is refused whole (also where one of them would wait), and one that differs from
    what was integrated of its id meanwhile (it waited, or one that waited took its counters first in
    the same import) is dropped whole when it is ready; replicas that hold one each and have not met
-   the other's are told apart by `digest` (which reads the ids of what is shown too, so two that
-   differ only in which of two equal elements is shown are told apart).
+   the other's are told apart by `digest` when their documents differ: in content, marks, fields or
+   maps, or only in which of two equal elements is shown (the digest reads the ids of what is shown
+   too). A fork that shows nothing different yet (the two operations of an id differ only in text
+   deleted since, or in a value written over since) has one digest until something shows the
+   difference, and is refused where its operations meet.
 2. **No interleaving** of two people typing at one place, forwards or backwards (YjsMod's rule for
    the order, tested against a naive implementation of it).
 3. **Formatting follows its rule and what its writers saw**, never peer ids: which concurrent text

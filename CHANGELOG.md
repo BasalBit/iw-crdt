@@ -22,6 +22,11 @@ any writes with it. Version 3 input reads as 0.1.0 reads it.
 - **`digest` reads the ids of what is shown** as well as the content, so two replicas that hold
   one operation of an id each and differ only in which of two equal elements is shown are told
   apart, as guarantee 1 says. Digests of 0.2.0 differ from 0.1.0's for the same document.
+- **Guarantee 1's words narrowed to what the digest does.** 0.1.0 said that replicas holding one
+  operation of an id each are told apart by `digest`; they are when their documents differ. A fork
+  that shows nothing different yet (text typed and deleted on both, a value written over since)
+  has one digest until something shows the difference, and is refused where its operations meet
+  (`Error::Conflict`), as before. The digest reads what is shown, and one document gives one digest.
 - **`Stats::section_work`**: a count of the work the order of sections has cost a replica, for
   tests that hold a cost's growth.
 - **Known costs** (README, "Limits"): imported one update at a time, moves that leave many
