@@ -1,0 +1,226 @@
+//! An independent check of format 4 (f4-check, 2026-12-12): the digest's ids of what is shown
+//! (decision 4), around the shape of R12-C's mutated update 912,068.
+//!
+//! ```text
+//! cargo test --test f4_attack
+//! cargo test --test f4_attack -- --ignored   # the case that fails on purpose
+//! ```
+
+use iw_crdt::{Destination, Doc, DocId, DocOptions, Error, InsertMarks, PeerId, Unit, Value};
+
+fn opts() -> DocOptions {
+    DocOptions {
+        unit: Unit::Char,
+        ..DocOptions::default()
+    }
+}
+
+fn new_doc(peer: u64) -> Doc {
+    Doc::new(PeerId::new(peer).unwrap(), DocId::new(9), opts())
+}
+
+fn replica(d: &Doc, peer: u64) -> Doc {
+    Doc::from_snapshot(PeerId::new(peer).unwrap(), opts(), &d.snapshot()).unwrap()
+}
+
+/// Two replicas of one writer (peer 7) each make one operation of the id (7, 0) from `base`;
+/// the two forks, then two replicas of other peers that took one each.
+fn forks(base: &Doc, one: impl Fn(&mut Doc), other: impl Fn(&mut Doc)) -> (Doc, Doc, Doc, Doc) {
+    let v = base.version();
+    let mut c = replica(base, 7);
+    let mut d = replica(base, 7);
+    one(&mut c);
+    other(&mut d);
+    assert_eq!(c.version(), d.version(), "one version");
+    let (uc, ud) = (c.export_since(&v), d.export_since(&v));
+    let mut e = replica(base, 3);
+    let mut f = replica(base, 4);
+    e.import(&uc).unwrap();
+    f.import(&ud).unwrap();
+    assert!(matches!(e.import(&ud), Err(Error::Conflict(_))));
+    assert!(matches!(f.import(&uc), Err(Error::Conflict(_))));
+    (c, d, e, f)
+}
+
+fn assert_told_apart(base: &Doc, one: impl Fn(&mut Doc), other: impl Fn(&mut Doc)) {
+    let (c, d, e, f) = forks(base, one, other);
+    assert_eq!(c.text(), d.text(), "the same text");
+    assert_ne!(c.digest(), d.digest());
+    assert_ne!(e.digest(), f.digest());
+    // No false difference: a replica of each, loaded from its snapshot, has its digest.
+    assert_eq!(replica(&e, 5).digest(), e.digest());
+    assert_eq!(replica(&f, 6).digest(), f.digest());
+    assert_eq!(replica(&c, 8).digest(), e.digest());
+}
+
+/// Two equal characters: one fork deletes the first, the other the second.
+#[test]
+fn a_digest_tells_apart_forks_that_show_another_equal_character() {
+    let mut a = new_doc(1);
+    a.transact()
+        .insert(0, "xaay", InsertMarks::Exact(&[]))
+        .unwrap();
+    assert_told_apart(
+        &a,
+        |c| c.transact().delete(1..2).unwrap(),
+        |d| d.transact().delete(2..3).unwrap(),
+    );
+}
+
+/// Two plain embeds with equal fields, then two heads with equal fields one of which is
+/// undone-looking (deleted): which is shown differs.
+#[test]
+fn a_digest_tells_apart_forks_that_show_another_equal_embed() {
+    let mut a = new_doc(1);
+    {
+        let mut t = a.transact();
+        t.insert(0, "p", InsertMarks::Exact(&[])).unwrap();
+        t.insert_embed(1, &[("k", Value::Int(1))], InsertMarks::Exact(&[]))
+            .unwrap();
+        t.insert_embed(2, &[("k", Value::Int(1))], InsertMarks::Exact(&[]))
+            .unwrap();
+        t.insert(3, "q", InsertMarks::Exact(&[])).unwrap();
+    }
+    assert_told_apart(
+        &a,
+        |c| c.transact().delete(1..2).unwrap(),
+        |d| d.transact().delete(2..3).unwrap(),
+    );
+}
+
+/// The 912,068 shape with three breaks: the forks delete the first and the third; the text and
+/// the number of breaks shown are the same.
+#[test]
+fn a_digest_tells_apart_forks_that_delete_breaks_apart() {
+    let mut a = new_doc(1);
+    {
+        let mut t = a.transact();
+        t.insert(0, "pp", InsertMarks::Exact(&[])).unwrap();
+        for i in 0..3 {
+            t.insert_head(2 + i, &[], InsertMarks::Exact(&[])).unwrap();
+        }
+        t.insert(5, "qq", InsertMarks::Exact(&[])).unwrap();
+    }
+    assert_told_apart(
+        &a,
+        |c| c.transact().delete(2..3).unwrap(),
+        |d| d.transact().delete(4..5).unwrap(),
+    );
+}
+
+/// Two empty sections moved: the forks move another one of two equal empty sections to the end,
+/// so the order of the breaks shown differs and nothing else.
+#[test]
+fn a_digest_tells_apart_forks_that_move_another_equal_section() {
+    let mut a = new_doc(1);
+    let mut hs = Vec::new();
+    {
+        let mut t = a.transact();
+        t.insert(0, "pp", InsertMarks::Exact(&[])).unwrap();
+        for i in 0..2 {
+            hs.push(t.insert_head(2 + i, &[], InsertMarks::Exact(&[])).unwrap());
+        }
+        let h = t.insert_head(4, &[], InsertMarks::Exact(&[])).unwrap();
+        t.insert(5, "qq", InsertMarks::Exact(&[])).unwrap();
+        hs.push(h);
+    }
+    let (h0, h1) = (hs[0], hs[1]);
+    assert_told_apart(
+        &a,
+        |c| c.transact().move_sections(&[h0], Destination::End).unwrap(),
+        |d| d.transact().move_sections(&[h1], Destination::End).unwrap(),
+    );
+}
+
+/// Replicas that converged by different ways (typing piece by piece, a snapshot, updates one
+/// by one in the reverse order) have one digest, also with runs of ids that meet across
+/// operations.
+#[test]
+fn a_digest_has_no_false_difference_between_converged_replicas() {
+    let mut a = new_doc(1);
+    let mut b = new_doc(2);
+    let mut ups = Vec::new();
+    let mut v = a.version();
+    for i in 0..40 {
+        let d = if i % 3 == 0 { &mut b } else { &mut a };
+        let len = d.len();
+        {
+            let mut t = d.transact();
+            t.insert((i * 7) % (len + 1), "ab", InsertMarks::Inherit)
+                .unwrap();
+            if len > 4 && i % 5 == 0 {
+                t.delete(1..3).unwrap();
+            }
+            if i % 4 == 0 {
+                let at = (i * 3) % (t.doc().len() + 1);
+                t.insert_head(at, &[], InsertMarks::Exact(&[])).unwrap();
+            }
+        }
+        let u = d.export_since(&v);
+        ups.push(u.clone());
+        if i % 3 == 0 {
+            a.import(&u).unwrap();
+        } else {
+            b.import(&u).unwrap();
+        }
+        v = a.version();
+    }
+    let mut r = new_doc(9);
+    for u in ups.iter().rev() {
+        r.import(u).unwrap();
+    }
+    assert_eq!(a.text(), b.text());
+    assert_eq!(a.digest(), b.digest());
+    assert_eq!(r.digest(), a.digest());
+    assert_eq!(replica(&a, 5).digest(), a.digest());
+}
+
+/// **Fails on purpose (f4-check finding).** README guarantee 1 says that replicas that hold one
+/// operation of one id each "are told apart by `digest`". The digest reads what is shown, so two
+/// forks whose operations differ only in what is not shown (here: one writer on two replicas types
+/// a character and deletes it, `x` on one, `y` on the other: one version, one document) have one
+/// digest, until something shows the difference: here an undo of the deletion by peer 7 on one fork,
+/// taken by both, which shows `x` on one replica and `y` on the other. Run with
+/// `cargo test --test f4_attack -- --ignored`.
+#[test]
+#[ignore = "fails on purpose: a fork that shows nothing different has one digest (README guarantee 1 says told apart)"]
+fn a_digest_does_not_tell_apart_forks_that_show_the_same() {
+    let mut a = new_doc(1);
+    a.transact()
+        .insert(0, "abc", InsertMarks::Exact(&[]))
+        .unwrap();
+    let v = a.version();
+    let mut c = replica(&a, 7);
+    let mut d = replica(&a, 7);
+    c.transact()
+        .insert(1, "x", InsertMarks::Exact(&[]))
+        .unwrap();
+    c.close_group();
+    c.transact().delete(1..2).unwrap();
+    c.close_group();
+    d.transact()
+        .insert(2, "y", InsertMarks::Exact(&[]))
+        .unwrap();
+    d.close_group();
+    d.transact().delete(2..3).unwrap();
+    d.close_group();
+    assert_eq!(c.version(), d.version());
+    assert_eq!(c.text(), "abc");
+    assert_eq!(d.text(), "abc");
+    let (dc, dd) = (c.digest(), d.digest());
+    let mut e = replica(&a, 3);
+    let mut f = replica(&a, 4);
+    e.import(&c.export_since(&v)).unwrap();
+    f.import(&d.export_since(&v)).unwrap();
+    // What is shown later tells them apart: peer 7 undoes its deletion on c; both take it.
+    let before = c.version();
+    assert!(c.undo().unwrap());
+    let u = c.export_since(&before);
+    e.import(&u).unwrap();
+    f.import(&u).unwrap();
+    assert_ne!(e.text(), f.text(), "the fork shows now");
+    assert_ne!(e.digest(), f.digest());
+    // README guarantee 1: told apart while each holds its own operation of the id, before
+    // anything shows it. They are not.
+    assert_ne!(dc, dd, "one digest for two forks");
+}
