@@ -667,7 +667,9 @@ fn cost_hostile_heads_made_undone_and_redone_before_many_distinct_starts() {
         let e: usize = std::env::var("HOSTILE_E")
             .ok()
             .and_then(|s| s.parse().ok())
-            .unwrap_or(f);
+            .unwrap_or(f)
+            // The undo history keeps 1,000 steps by default (`DocOptions::undo`): no more can be undone.
+            .min(1000);
         let (r, ..) = setup(f);
         let base = r.snapshot();
         let mut wr = load(2, &base);
