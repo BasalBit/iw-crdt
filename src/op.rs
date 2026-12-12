@@ -212,7 +212,7 @@ pub(crate) enum Body {
         /// force, the head is shown right after the part of that head's text it continues,
         /// wherever that is (`sections.rs`, "Links"). Empty for a move of version 3 (tag 13).
         links: Arc<[u32]>,
-        /// FORMAT 4 (tag 16, third revision): the linked choices (ids of linked places of earlier
+        /// FORMAT 4 (tag 16): the linked choices (ids of linked places of earlier
         /// moves, none twice) this move **releases**: while this move has effect and is on, each
         /// of them is out of force. A writer names the linked choices it has seen: a release never
         /// takes a link its writer had not heard of. Empty for tag 13.

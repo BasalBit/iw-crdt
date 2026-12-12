@@ -184,7 +184,7 @@ impl Rope {
         r
     }
 
-    /// A rope of `pieces` in this order, in leaves half full (FORMAT 4, fourth revision: a full
+    /// A rope of `pieces` in this order, in leaves half full (FORMAT 4: a full
     /// reorder builds the rope anew, so it leaves no emptied leaves behind).
     pub fn from_pieces(pieces: Vec<Piece>) -> Rope {
         let half = LEAF_MAX / 2;

@@ -570,7 +570,7 @@ impl Doc {
         if targets.is_empty() {
             return Ok(());
         }
-        // (Third revision: a deletion pins nothing. A link holds only while its head is hidden, so no
+        // (A deletion pins nothing. A link holds only while its head is hidden, so no
         // shown section follows.)
         let lamport = self.next_lamport(1);
         let counter = self.vv[self.me as usize];

@@ -188,30 +188,30 @@ pub(crate) struct Sections {
     pub follows: HashMap<HeadRef, Follow>,
     /// FORMAT 4: for each target, the heads that follow it now.
     pub followed_by: HashMap<HeadRef, HashSet<HeadRef>>,
-    /// FORMAT 4 (fourth revision): the walk forest, the sections the followers' target walks read,
+    /// FORMAT 4: the walk forest, the sections the followers' target walks read,
     /// each once however many walks read it (`WalkNode`).
     pub walk: HashMap<HeadRef, WalkNode>,
-    /// FORMAT 4 (fourth revision): the sections of the walk forest cut from text, by the section that
-    /// holds their `left` (as noted): a head made in that section may give them another. FORMAT 4
-    /// (fifth revision): in each section by the element their `left` names (`ByLeft`), so that a
+    /// FORMAT 4: the sections of the walk forest cut from text, by the section that
+    /// holds their `left` (as noted): a head made in that section may give them another. In
+    /// each section by the element their `left` names (`ByLeft`), so that a
     /// head made there reads what it takes and no more.
     pub walk_kids: HashMap<Option<HeadRef>, ByLeft>,
-    /// FORMAT 4 (fourth revision): the followers by the section their walk starts at (the one that
-    /// holds their own `left`). FORMAT 4 (fifth revision): by the element their `left` names, and
+    /// FORMAT 4: the followers by the section their walk starts at (the one that
+    /// holds their own `left`), by the element their `left` names, and
     /// always the section that holds it now (a head made moves the ones it takes at once).
     pub walk_starts: HashMap<Option<HeadRef>, ByLeft>,
-    /// FORMAT 4 (fourth revision): the followers whose walk may have changed (a head made or taken
+    /// FORMAT 4: the followers whose walk may have changed (a head made or taken
     /// back): walked again at the next settle, and placed again only when their target changed.
     pub walk_dirty: HashSet<HeadRef>,
-    /// FORMAT 4 (fourth revision): of those, the ones whose target the head made may have changed
+    /// FORMAT 4: of those, the ones whose target the head made may have changed
     /// (a head made in a section of their walk at or under the target: `walk_cut`); the others keep
     /// their target and only have their walk noted again.
     pub walk_retarget: HashSet<HeadRef>,
-    /// FORMAT 4 (fourth revision): every one of them is walked again for its target (a second head
+    /// FORMAT 4: every one of them is walked again for its target (a second head
     /// was made before they were: the first one's cut left sections out of the forest, which the
     /// second one's cut cannot find).
     pub walk_all_retarget: bool,
-    /// FORMAT 4 (fifth revision): the groups of followers (by the element their `left` names) a head
+    /// FORMAT 4: the groups of followers (by the element their `left` names) a head
     /// made has moved since the last settle: every follower of such a group is in `walk_dirty`, and
     /// is not read again when another head takes the group before the settle.
     pub walk_moved: HashSet<(u32, u64)>,
@@ -227,10 +227,10 @@ pub(crate) struct Sections {
     /// FORMAT 4: for each deletion a deletion again (tag 17) names as the root it repeats, the
     /// deletions again of its own writer that name it (log indices, in counter order).
     pub repeated_by: HashMap<Id, Vec<u32>>,
-    /// FORMAT 4 (third revision): for each cause a link names, the heads of those links (with
+    /// FORMAT 4: for each cause a link names, the heads of those links (with
     /// how many links of each name it): a new deletion again of that cause places them again.
     pub heads_by_cause: HashMap<Id, HashMap<HeadRef, u32>>,
-    /// FORMAT 4 (third revision): the same, the other way: for each linked head, the causes its
+    /// FORMAT 4: the same, the other way: for each linked head, the causes its
     /// links name (with how many links name each), so whether any link of it can hold is asked
     /// once a cause and not once a link.
     pub causes_by_head: HashMap<HeadRef, HashMap<Id, u32>>,
@@ -264,7 +264,7 @@ pub(crate) struct Follow {
     pub start: Option<HeadRef>,
 }
 
-/// FORMAT 4 (fourth revision): a section of the walk forest. A target walk goes from a section to
+/// FORMAT 4: a section of the walk forest. A target walk goes from a section to
 /// the one that holds its `left` (`up`) while it was cut from text; `up` is that section when the
 /// section was cut from text and that section is before it in the list (always, but for a document
 /// that is not what it must be), and `None` ends every walk there. Every section is in the forest
@@ -284,7 +284,7 @@ pub(crate) struct WalkNode {
     pub jmin: Option<crate::id::Stamp>,
 }
 
-/// FORMAT 4 (fifth revision): heads noted under one section (nodes of the walk forest, or followers
+/// FORMAT 4: heads noted under one section (nodes of the walk forest, or followers
 /// whose walk starts there), by the element their `Head`'s `left` names: (peer index, counter), and
 /// `NO_LEFT` for none (the start of the list: never taken by a head made). A head made in the section
 /// takes those whose element its own section holds now, found by the elements it took (a range of
@@ -1020,7 +1020,7 @@ impl Doc {
         self.note_follow(h, None);
         self.sections.walk.clear();
         self.sections.walk_kids.clear();
-        // (FORMAT 4, fifth revision: the followers noted under its section are noted again at the
+        // (FORMAT 4: the followers noted under its section are noted again at the
         // settle, where the section before it holds their `left`.)
         self.sections.walk_starts.remove(&Some(h));
         let fs: Vec<HeadRef> = self.sections.follows.keys().copied().collect();
@@ -1930,7 +1930,7 @@ impl Doc {
         if ah != self.sections.all_heads {
             return Err("the heads are not the ones noted".into());
         }
-        // FORMAT 4 (fourth revision): the walk forest, as noted.
+        // FORMAT 4: the walk forest, as noted.
         self.check_walk_forest()?;
         let mut by_cause: HashMap<Id, HashMap<HeadRef, u32>> = HashMap::new();
         for r in self.sections.moved.iter().copied() {
@@ -2457,8 +2457,7 @@ impl Doc {
     }
 
     /// FORMAT 4: whether the linked choice `c` of head `h` holds: `h`'s insertion is off (an
-    /// undone split always hides its head), or one of its causes still hides `h`. (Third
-    /// revision: no clause "shown where the link's move put it".)
+    /// undone split always hides its head), or one of its causes still hides `h`.
     pub(crate) fn link_holds(&self, c: Id, h: HeadRef) -> bool {
         if self.head_off(h) {
             return true;
@@ -2894,7 +2893,7 @@ impl Doc {
         }
     }
 
-    // ----- FORMAT 4 (fourth revision): the walk forest -------------------------------------
+    // ----- FORMAT 4: the walk forest -------------------------------------
 
     /// The section a target walk goes on to from head `x`, and the section that holds `x`'s
     /// `left` with whether `x` was cut from text (what `walk_kids` notes it under).
@@ -3098,10 +3097,9 @@ impl Doc {
         if !self.sections.walk_dirty.is_empty() {
             self.sections.walk_all_retarget = true;
         }
-        // (FORMAT 4, fifth revision: what the new head took, read by what it took and moved at once;
-        // the fourth revision read every head noted under `cut`, for every head made there, and left
-        // the followers it took noted under `cut` until the settle: a transaction or an import that
-        // makes many heads in the section many walks start at read them all for each.)
+        // (What the new head took is read by what it took, and moved at once: a transaction or an
+        // import that makes many heads in the section many walks start at does not read every head
+        // noted under `cut` for each.)
         let gone: Vec<HeadRef> = self
             .walk_taken(true, cut, h)
             .into_iter()
@@ -3232,7 +3230,7 @@ impl Doc {
             }
             None => (self.rope.first(), 0),
         };
-        // (Second fix of the sketch: a follower whose `left` is `cut`'s head itself starts at `cut`.)
+        // (A follower whose `left` is `cut`'s head itself starts at `cut`.)
         let mut kept = Vec::new();
         if let Some(c) = cut
             && noted.by.contains_key(&c)
@@ -3315,7 +3313,7 @@ impl Doc {
         }
     }
 
-    /// FORMAT 4 (fifth revision): head `h` was just made in section `cut`: takes out of `cut`'s
+    /// FORMAT 4: head `h` was just made in section `cut`: takes out of `cut`'s
     /// heads by left (`kids`: the forest's nodes; else the followers' starts) those whose element
     /// `h`'s section holds now, each with its element. They are found by the pieces `h`'s section
     /// took, a range of the map each, or by the elements noted, each asked which section holds it,

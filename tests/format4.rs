@@ -18,10 +18,14 @@
 
 #[path = "format4/accepted.rs"]
 mod accepted;
+#[path = "format4/book.rs"]
+mod book;
 #[path = "format4/cases1.rs"]
 mod cases1;
 #[path = "format4/cases3.rs"]
 mod cases3;
+#[path = "format4/cases_c.rs"]
+mod cases_c;
 #[path = "format4/format.rs"]
 mod format;
 #[path = "format4/hostile10.rs"]
@@ -32,3 +36,5 @@ mod judge;
 mod placement;
 #[path = "format4/tags.rs"]
 mod tags;
+#[path = "format4/walk.rs"]
+mod walk;
