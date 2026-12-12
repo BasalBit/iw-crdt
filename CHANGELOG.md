@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.2.0, not yet released
+## 0.2.0, 2026-12-12
 
 Format version 4. 0.2.0 writes version 4 and reads 1 to 4; 0.1.0 refuses version 4 whole
 (`Error::UnsupportedFormat { version: 4 }`), so every replica of a document must be 0.2.0 before

@@ -5,8 +5,8 @@ document, formatting as marks with an expand rule per key, last-writer-wins fiel
 sections that move as themselves, undo of one's own changes, sync by version vectors and binary
 updates.
 
-No dependency, `#![forbid(unsafe_code)]`, MIT (`LICENSE`). Version 0.2.0, format version 4
-(`CHANGELOG.md`, "Status" below); 0.1.0, format version 3, was released on crates.io on 2026-12-04.
+No dependency, `#![forbid(unsafe_code)]`, MIT (`LICENSE`). Version 0.2.0, format version 4, released
+on crates.io on 2026-12-12 (`CHANGELOG.md`, "Status" below); 0.1.0, format version 3, on 2026-12-04.
 
 ## How it compares with Yrs and Loro
 
@@ -83,7 +83,7 @@ run's value. What the three can do beyond what is timed, from their own document
 | Earlier versions of a document | no | snapshots of a version, with garbage collection off | `checkout` of any version |
 | Wire format | its own | Yjs's | its own |
 | Other crates in its build; `unsafe` in its own sources | none; none | 33; yes | 106; yes |
-| Released on crates.io | since 2026 (0.1.0) | since 2020 | since 2022 |
+| Released on crates.io | since 2026 (0.1.0, 0.2.0) | since 2020 | since 2022 |
 
 ## Using it
 
@@ -407,8 +407,8 @@ to 4; 0.1.0 wrote version 3 and reads 1 to 3, and refuses version 4 whole.
 
 ## Status
 
-0.2.0 (format 4: links, yielding field writes, a digest that reads the ids shown). 0.1.0 was
-released on crates.io on 2026-12-04, the first release. Written and tested in 2026 as the
+0.2.0 (format 4: links, yielding field writes, a digest that reads the ids shown), released on
+crates.io on 2026-12-12. 0.1.0 was released on 2026-12-04, the first release. Written and tested in 2026 as the
 engine of a writing app's sync, alone and behind that app's editor; nothing in it is about the app.
 
 What was tested, and how:

@@ -8,7 +8,7 @@ changes (two replicas that read the same bytes differently hold different docume
 tell). Each version says here how it reads the versions before it. What a release promises about
 versions is README.md, "Format stability".
 
-**Version 4** (0.2.0) adds a write of a field that yields to what its writer had not seen (tag 15,
+**Version 4** (2026-12-12, 0.2.0) adds a write of a field that yields to what its writer had not seen (tag 15,
 "Registers" below), moves that link a hidden section to the section before it (tag 16, "Links"
 below) and deletions again (tag 17). This crate writes version 4 and reads all four. An input of
 version 1, 2 or 3 is read as written: it holds no tag 15, 16 or 17, and every rule below reads it
