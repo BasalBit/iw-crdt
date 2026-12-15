@@ -177,7 +177,7 @@ pub(crate) struct Sections {
     /// reach are found among a few, never by a pass over every undone head of the document
     /// (they are kept for good). Kept as heads are made, taken back and turned off or on.
     pub off_cut_left: HashMap<HeadRef, Option<HeadRef>>,
-    pub off_cut_by_left: HashMap<Option<HeadRef>, HashSet<HeadRef>>,
+    pub off_cut_by_left: HeadsBy<Option<HeadRef>>,
     /// The moves whose positions exist (log indices): their choices are writes of their heads'
     /// place registers.
     pub moved: HashSet<u32>,
@@ -187,7 +187,7 @@ pub(crate) struct Sections {
     /// FORMAT 4: the heads that follow now (a link in force), as the last settle computed them.
     pub follows: HashMap<HeadRef, Follow>,
     /// FORMAT 4: for each target, the heads that follow it now.
-    pub followed_by: HashMap<HeadRef, HashSet<HeadRef>>,
+    pub followed_by: HeadsBy<HeadRef>,
     /// FORMAT 4: the walk forest, the sections the followers' target walks read,
     /// each once however many walks read it (`WalkNode`).
     pub walk: HashMap<HeadRef, WalkNode>,
@@ -292,10 +292,56 @@ pub(crate) struct WalkNode {
 /// whichever are fewer: a head made costs what it takes, not what the section holds.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct ByLeft {
-    pub by: std::collections::BTreeMap<(u32, u64), HashSet<HeadRef>>,
+    pub by: Groups,
     /// The `walk_epoch` in which every follower of this map was given to be
     /// walked again (0: none).
     pub marked: u64,
+}
+
+/// Heads noted under keys (a section, a target), as one ordered set of (key, head): a key with a
+/// few heads costs those entries and no set of its own (a set per key held most of the memory of
+/// these maps).
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct HeadsBy<K: Ord + Copy> {
+    set: BTreeSet<(K, HeadRef)>,
+}
+
+impl<K: Ord + Copy> Default for HeadsBy<K> {
+    fn default() -> HeadsBy<K> {
+        HeadsBy {
+            set: BTreeSet::new(),
+        }
+    }
+}
+
+impl<K: Ord + Copy> HeadsBy<K> {
+    pub(crate) fn insert(&mut self, k: K, h: HeadRef) {
+        self.set.insert((k, h));
+    }
+
+    /// Whether `h` was noted under `k`.
+    pub(crate) fn remove(&mut self, k: K, h: HeadRef) -> bool {
+        self.set.remove(&(k, h))
+    }
+
+    /// The heads noted under `k`, in order.
+    pub(crate) fn of(&self, k: K) -> impl Iterator<Item = HeadRef> + '_ {
+        self.set
+            .range((k, (0, 0))..=(k, (u32::MAX, u64::MAX)))
+            .map(|&(_, h)| h)
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.set.is_empty()
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.set.len()
+    }
+
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (K, HeadRef)> + '_ {
+        self.set.iter().copied()
+    }
 }
 
 /// The element key of a head whose `Head` names no `left`.
@@ -303,19 +349,12 @@ pub(crate) const NO_LEFT: (u32, u64) = (u32::MAX, u64::MAX);
 
 impl ByLeft {
     pub(crate) fn insert(&mut self, e: (u32, u64), h: HeadRef) {
-        self.by.entry(e).or_default().insert(h);
+        self.by.insert(e, h);
     }
 
     /// Removes `h` noted under element `e`; whether it was there.
     pub(crate) fn remove(&mut self, e: (u32, u64), h: HeadRef) -> bool {
-        let Some(set) = self.by.get_mut(&e) else {
-            return false;
-        };
-        let was = set.remove(&h);
-        if set.is_empty() {
-            self.by.remove(&e);
-        }
-        was
+        self.by.remove(e, h)
     }
 
     pub(crate) fn is_empty(&self) -> bool {
@@ -323,7 +362,226 @@ impl ByLeft {
     }
 
     pub(crate) fn heads(&self) -> impl Iterator<Item = HeadRef> + '_ {
-        self.by.values().flat_map(|s| s.iter().copied())
+        self.by.iter().map(|(_, h)| h)
+    }
+}
+
+/// The heads of a `ByLeft`, by element, as ordered (element, head) pairs: a sorted `Vec` while
+/// there are few (most sections hold one or two), an ordered set past [`Groups::SMALL`], so a
+/// section with few costs a few dozen bytes (a map of sets cost hundreds) and one with many is
+/// still read and changed in logarithmic time. `groups` counts the elements noted.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Groups {
+    small: Vec<((u32, u64), HeadRef)>,
+    // (Boxed: a section with few heads holds 8 bytes for it, not a set's 24.)
+    #[allow(clippy::box_collection)]
+    large: Option<Box<BTreeSet<Pair>>>,
+    groups: usize,
+}
+
+/// A head noted under an element: (element, head).
+type Pair = ((u32, u64), HeadRef);
+
+/// (By what they hold: the same pairs may be kept either way.)
+impl PartialEq for Groups {
+    fn eq(&self, other: &Groups) -> bool {
+        self.len_pairs() == other.len_pairs() && self.iter().eq(other.iter())
+    }
+}
+
+/// The least and the greatest head, to bound ranges.
+const HEAD_MIN: HeadRef = (0, 0);
+const HEAD_MAX: HeadRef = (u32::MAX, u64::MAX);
+
+impl Groups {
+    /// The most pairs kept in the sorted `Vec`.
+    const SMALL: usize = 16;
+
+    fn pairs_in(
+        &self,
+        a: (u32, u64),
+        b: (u32, u64),
+    ) -> Box<dyn Iterator<Item = ((u32, u64), HeadRef)> + '_> {
+        match &self.large {
+            Some(set) => Box::new(set.range((a, HEAD_MIN)..(b, HEAD_MIN)).copied()),
+            None => {
+                let lo = self.small.partition_point(|x| x.0 < a);
+                let hi = self.small.partition_point(|x| x.0 < b);
+                Box::new(self.small[lo..hi].iter().copied())
+            }
+        }
+    }
+
+    fn has(&self, e: (u32, u64)) -> bool {
+        match &self.large {
+            Some(set) => set.range((e, HEAD_MIN)..=(e, HEAD_MAX)).next().is_some(),
+            None => {
+                let i = self.small.partition_point(|x| x.0 < e);
+                self.small.get(i).is_some_and(|x| x.0 == e)
+            }
+        }
+    }
+
+    pub(crate) fn len_pairs(&self) -> usize {
+        match &self.large {
+            Some(set) => set.len(),
+            None => self.small.len(),
+        }
+    }
+
+    /// Notes `h` under element `e`.
+    pub(crate) fn insert(&mut self, e: (u32, u64), h: HeadRef) {
+        let new_group = !self.has(e);
+        let added = match &mut self.large {
+            Some(set) => set.insert((e, h)),
+            None => match self.small.binary_search(&(e, h)) {
+                Ok(_) => false,
+                Err(i) => {
+                    if self.small.len() == self.small.capacity() {
+                        self.small.reserve_exact(4);
+                    }
+                    self.small.insert(i, (e, h));
+                    true
+                }
+            },
+        };
+        if added && new_group {
+            self.groups += 1;
+        }
+        if self.large.is_none() && self.small.len() > Self::SMALL {
+            let set: BTreeSet<_> = std::mem::take(&mut self.small).into_iter().collect();
+            self.large = Some(Box::new(set));
+        }
+    }
+
+    /// Removes `h` noted under element `e`; whether it was there.
+    pub(crate) fn remove(&mut self, e: (u32, u64), h: HeadRef) -> bool {
+        let was = match &mut self.large {
+            Some(set) => set.remove(&(e, h)),
+            None => match self.small.binary_search(&(e, h)) {
+                Ok(i) => {
+                    self.small.remove(i);
+                    true
+                }
+                Err(_) => false,
+            },
+        };
+        if was {
+            if !self.has(e) {
+                self.groups -= 1;
+            }
+            self.settle();
+        }
+        was
+    }
+
+    /// Back to the sorted `Vec` when few are left, with no room to spare.
+    fn settle(&mut self) {
+        if let Some(set) = &self.large {
+            if set.len() <= Self::SMALL / 2 {
+                let set = self.large.take().expect("large");
+                self.small = set.into_iter().collect();
+            }
+        } else if self.small.capacity() >= self.small.len() + 8 {
+            self.small.shrink_to(self.small.len() + 2);
+        }
+    }
+
+    /// Takes out every head noted under element `e`.
+    pub(crate) fn take(&mut self, e: (u32, u64)) -> Vec<HeadRef> {
+        let hs: Vec<HeadRef> = match &self.large {
+            Some(set) => set
+                .range((e, HEAD_MIN)..=(e, HEAD_MAX))
+                .map(|x| x.1)
+                .collect(),
+            None => {
+                let lo = self.small.partition_point(|x| x.0 < e);
+                let hi = self.small.partition_point(|x| x.0 <= e);
+                self.small[lo..hi].iter().map(|x| x.1).collect()
+            }
+        };
+        if hs.is_empty() {
+            return hs;
+        }
+        match &mut self.large {
+            Some(set) => {
+                for &h in &hs {
+                    set.remove(&(e, h));
+                }
+            }
+            None => {
+                let lo = self.small.partition_point(|x| x.0 < e);
+                self.small.drain(lo..lo + hs.len());
+            }
+        }
+        self.groups -= 1;
+        self.settle();
+        hs
+    }
+
+    /// Notes every head of `hs` under element `e`.
+    pub(crate) fn put(&mut self, e: (u32, u64), hs: Vec<HeadRef>) {
+        for h in hs {
+            self.insert(e, h);
+        }
+    }
+
+    /// Every pair of `other` noted here too.
+    pub(crate) fn extend_from(&mut self, other: Groups) {
+        for (e, h) in other.iter().collect::<Vec<_>>() {
+            self.insert(e, h);
+        }
+    }
+
+    pub(crate) fn contains_key(&self, e: &(u32, u64)) -> bool {
+        self.has(*e)
+    }
+
+    /// The elements noted.
+    pub(crate) fn len(&self) -> usize {
+        self.groups
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.len_pairs() == 0
+    }
+
+    /// The elements noted in `a .. b`, in order, each once.
+    pub(crate) fn keys_in(
+        &self,
+        a: (u32, u64),
+        b: (u32, u64),
+    ) -> impl Iterator<Item = (u32, u64)> + '_ {
+        let mut last = None;
+        self.pairs_in(a, b).filter_map(move |(e, _)| {
+            if last == Some(e) {
+                None
+            } else {
+                last = Some(e);
+                Some(e)
+            }
+        })
+    }
+
+    /// Every element noted, in order, each once.
+    pub(crate) fn keys(&self) -> impl Iterator<Item = (u32, u64)> + '_ {
+        let mut last = None;
+        self.iter().filter_map(move |(e, _)| {
+            if last == Some(e) {
+                None
+            } else {
+                last = Some(e);
+                Some(e)
+            }
+        })
+    }
+
+    /// Every (element, head), in order.
+    pub(crate) fn iter(&self) -> Box<dyn Iterator<Item = ((u32, u64), HeadRef)> + '_> {
+        match &self.large {
+            Some(set) => Box::new(set.iter().copied()),
+            None => Box::new(self.small.iter().copied()),
+        }
     }
 }
 
@@ -796,31 +1054,18 @@ impl Doc {
         }
         self.unindex_off_cut(d);
         self.sections.off_cut_left.insert(d, l);
-        self.sections
-            .off_cut_by_left
-            .entry(l)
-            .or_default()
-            .insert(d);
+        self.sections.off_cut_by_left.insert(l, d);
     }
 
     fn unindex_off_cut(&mut self, d: HeadRef) {
-        if let Some(l) = self.sections.off_cut_left.remove(&d)
-            && let Some(set) = self.sections.off_cut_by_left.get_mut(&l)
-        {
-            set.remove(&d);
-            if set.is_empty() {
-                self.sections.off_cut_by_left.remove(&l);
-            }
+        if let Some(l) = self.sections.off_cut_left.remove(&d) {
+            self.sections.off_cut_by_left.remove(l, d);
         }
     }
 
     /// The undone heads cut from text whose `left` section `l` holds (as noted).
     fn off_cut_left_in(&self, l: Option<HeadRef>) -> Vec<HeadRef> {
-        self.sections
-            .off_cut_by_left
-            .get(&l)
-            .map(|set| set.iter().copied().collect())
-            .unwrap_or_default()
+        self.sections.off_cut_by_left.of(l).collect()
     }
 
     /// Section `x`, then the section it was cut from, and so on while each was cut from text
@@ -1153,11 +1398,9 @@ impl Doc {
             while let Some(t) = work.pop() {
                 // FORMAT 4: the heads that follow it (their keys are made of its key; their
                 // targets stay, a walk reads no key).
-                if let Some(fs) = self.sections.followed_by.get(&t) {
-                    for &f in fs {
-                        if self.is_head_ref(f) && all.insert(f) {
-                            work.push(f);
-                        }
+                for f in self.sections.followed_by.of(t) {
+                    if self.is_head_ref(f) && all.insert(f) {
+                        work.push(f);
                     }
                 }
                 if self.sections.off_cut.is_empty() {
@@ -1827,16 +2070,12 @@ impl Doc {
         if self.sections.off_cut_left.len() != self.sections.off_cut.len() {
             return Err("an undone head cut from text is not noted where its left is".into());
         }
-        let mut by_left = 0;
-        for (l, set) in &self.sections.off_cut_by_left {
-            by_left += set.len();
-            for d in set {
-                if self.sections.off_cut_left.get(d) != Some(l) {
-                    return Err("the undone heads by their left sections are stale".into());
-                }
+        for (l, d) in self.sections.off_cut_by_left.iter() {
+            if self.sections.off_cut_left.get(&d) != Some(&l) {
+                return Err("the undone heads by their left sections are stale".into());
             }
         }
-        if by_left != self.sections.off_cut.len() {
+        if self.sections.off_cut_by_left.len() != self.sections.off_cut.len() {
             return Err("the undone heads by their left sections are not all there".into());
         }
         for d in &self.sections.off_cut {
@@ -2852,12 +3091,7 @@ impl Doc {
             return;
         }
         if let Some(o) = self.sections.follows.remove(&h) {
-            if let Some(set) = self.sections.followed_by.get_mut(&o.target) {
-                set.remove(&h);
-                if set.is_empty() {
-                    self.sections.followed_by.remove(&o.target);
-                }
-            }
+            self.sections.followed_by.remove(o.target, h);
             // (Where it is noted: under its start as noted, or, when a head made since took its
             // group, under the section that holds its `left` now.)
             let e = self.head_left_elem(h);
@@ -2878,11 +3112,7 @@ impl Doc {
             }
         }
         if let Some(f) = f {
-            self.sections
-                .followed_by
-                .entry(f.target)
-                .or_default()
-                .insert(h);
+            self.sections.followed_by.insert(f.target, h);
             let e = self.head_left_elem(h);
             self.sections
                 .walk_starts
@@ -3127,8 +3357,9 @@ impl Doc {
                     ..ByLeft::default()
                 };
                 for k in kept {
-                    if let Some(set) = m.by.remove(&k) {
-                        back.by.insert(k, set);
+                    let set = m.by.take(k);
+                    if !set.is_empty() {
+                        back.by.put(k, set);
                     }
                 }
                 if !back.is_empty() {
@@ -3136,9 +3367,7 @@ impl Doc {
                 }
                 if !m.is_empty() {
                     if m.marked != epoch {
-                        for set in m.by.values() {
-                            moved.extend(set.iter().copied());
-                        }
+                        moved.extend(m.heads());
                         m.marked = epoch;
                     }
                     let to = self.sections.walk_starts.entry(Some(h)).or_default();
@@ -3146,9 +3375,7 @@ impl Doc {
                         *to = m;
                     } else {
                         let mk = to.marked.min(m.marked);
-                        for (e, set) in m.by {
-                            to.by.entry(e).or_default().extend(set);
-                        }
+                        to.by.extend_from(m.by);
                         to.marked = mk;
                     }
                 }
@@ -3164,12 +3391,7 @@ impl Doc {
                 }
                 let to = self.sections.walk_starts.entry(Some(h)).or_default();
                 let was_empty = to.is_empty();
-                match to.by.get_mut(&e) {
-                    Some(have) => have.extend(set),
-                    None => {
-                        to.by.insert(e, set);
-                    }
-                }
+                to.by.put(e, set);
                 if was_empty && src_marked {
                     to.marked = epoch;
                 } else if !src_marked {
@@ -3248,7 +3470,7 @@ impl Doc {
             if bspent <= aspent {
                 bspent += 1;
                 if let Some((q, from, end)) = bcur {
-                    if let Some((&k, _)) = noted.by.range((q, from)..(q, end)).next() {
+                    if let Some(k) = noted.by.keys_in((q, from), (q, end)).next() {
                         kept.push(k);
                         bcur = Some((q, k.1 + 1, end));
                         continue;
@@ -3264,7 +3486,7 @@ impl Doc {
             } else {
                 aspent += 1;
                 if let Some((q, from, end)) = acur {
-                    if let Some((&k, _)) = noted.by.range((q, from)..(q, end)).next() {
+                    if let Some(k) = noted.by.keys_in((q, from), (q, end)).next() {
                         acur = Some((q, k.1 + 1, end));
                         continue;
                     }
@@ -3324,7 +3546,7 @@ impl Doc {
         kids: bool,
         cut: Option<HeadRef>,
         h: HeadRef,
-    ) -> Vec<((u32, u64), HashSet<HeadRef>)> {
+    ) -> Vec<((u32, u64), Vec<HeadRef>)> {
         let idx = if kids {
             &self.sections.walk_kids
         } else {
@@ -3366,14 +3588,13 @@ impl Doc {
         let keys: Vec<(u32, u64)> = if !more {
             let mut ks = Vec::new();
             for (q, a, b) in pieces {
-                ks.extend(noted.by.range((q, a)..(q, b)).map(|(k, _)| *k));
+                ks.extend(noted.by.keys_in((q, a), (q, b)));
             }
             ks
         } else {
             noted
                 .by
                 .keys()
-                .copied()
                 .filter(|&k| {
                     k != NO_LEFT
                         && self
@@ -3394,7 +3615,8 @@ impl Doc {
         let noted = idx.get_mut(&cut).expect("noted");
         let mut out = Vec::with_capacity(keys.len());
         for k in keys {
-            if let Some(set) = noted.by.remove(&k) {
+            let set = noted.by.take(k);
+            if !set.is_empty() {
                 out.push((k, set));
             }
         }
@@ -3477,13 +3699,14 @@ impl Doc {
                 if b.is_empty() {
                     return Err("an empty set of heads by left is noted".into());
                 }
-                for (e, set) in &b.by {
-                    for &x in set {
-                        if *e != self.head_left_elem(x) {
-                            return Err(format!("{}@{} is noted under another element than its left", x.1, x.0));
-                        }
-                        out.entry(*k).or_default().insert(x);
+                if b.by.len() != b.by.keys().count() {
+                    return Err("the count of elements of a set of heads by left is stale".into());
+                }
+                for (e, x) in b.by.iter() {
+                    if e != self.head_left_elem(x) {
+                        return Err(format!("{}@{} is noted under another element than its left", x.1, x.0));
                     }
+                    out.entry(*k).or_default().insert(x);
                 }
             }
             Ok(out)
@@ -3604,9 +3827,7 @@ impl Doc {
     /// the undone splits derived from it (no write of their key, following nothing).
     fn keys_decided_by(&self, x: HeadRef) -> Vec<HeadRef> {
         let mut out: Vec<HeadRef> = Vec::new();
-        if let Some(fs) = self.sections.followed_by.get(&x) {
-            out.extend(fs.iter().copied());
-        }
+        out.extend(self.sections.followed_by.of(x));
         if !self.sections.off_cut.is_empty() {
             for c in self.cut_chain(Some(x)) {
                 for d in self.off_cut_left_in(c) {
@@ -3644,9 +3865,12 @@ impl Doc {
         let (set, _) = self.taken_by_move(&named);
         let mut left: Vec<HeadRef> = Vec::new();
         for t in &set {
-            if let Some(fs) = self.sections.followed_by.get(t) {
-                left.extend(fs.iter().copied().filter(|f| !named.contains(f)));
-            }
+            left.extend(
+                self.sections
+                    .followed_by
+                    .of(*t)
+                    .filter(|f| !named.contains(f)),
+            );
         }
         left.sort_unstable();
         left.dedup();
@@ -3682,12 +3906,8 @@ impl Doc {
             let mut ts: Vec<HeadRef> = set.iter().copied().collect();
             ts.sort_unstable();
             for t in ts {
-                let Some(fs) = self.sections.followed_by.get(&t) else {
-                    continue;
-                };
-                let mut fs: Vec<HeadRef> = fs.iter().copied().collect();
-                fs.sort_unstable();
-                for f in fs {
+                // (In order: the set is ordered.)
+                for f in self.sections.followed_by.of(t) {
                     if !named.contains(&f) && self.paragraph_of(f) != self.paragraph_of(t) {
                         roots.push(f);
                     }

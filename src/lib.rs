@@ -39,18 +39,25 @@
 //! assert_eq!(b.text(), a.text());
 //! ```
 
-#![forbid(unsafe_code)]
+// (The library forbids unsafe code; its unit tests deny it, but for the counting allocator of
+// the memory probe, `mem_probe`.)
+#![cfg_attr(not(test), forbid(unsafe_code))]
+#![cfg_attr(test, deny(unsafe_code))]
 #![warn(missing_docs)]
 
 mod changes;
 mod codec;
 mod copies;
 mod cursor;
+mod deps;
 mod doc;
 mod error;
 mod id;
 mod integrate;
 mod labels;
+#[cfg(test)]
+#[allow(unsafe_code)]
+mod mem_probe;
 mod op;
 mod oplog;
 mod pending;

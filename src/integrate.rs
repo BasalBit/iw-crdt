@@ -540,10 +540,34 @@ impl Doc {
         }
     }
 
+    /// `deps` as it must be, read from the log: the left neighbour and `rv` of every insertion
+    /// that was placed (an inert one has no element), in order (`check_invariants`).
+    pub(crate) fn deps_from_the_log(&self) -> Vec<(u32, u64, u32)> {
+        let mut out = Vec::new();
+        for rec in 0..self.log.len() {
+            let op = self.log.get(rec);
+            let (left, rv) = match &op.body {
+                Body::Text { left, rv, .. } | Body::Embed { left, rv, .. } => (*left, *rv),
+                _ => continue,
+            };
+            if self.locate_id(op.id).is_none() {
+                continue;
+            }
+            for id in [left, rv].into_iter().flatten() {
+                if let Some(q) = self.known_peer(id.peer) {
+                    out.push((q, id.counter, rec));
+                }
+            }
+        }
+        out.sort_unstable();
+        out.dedup();
+        out
+    }
+
     pub(crate) fn add_deps(&mut self, left: Option<Id>, rv: Option<Id>, rec: u32) {
         for id in [left, rv].into_iter().flatten() {
             if let Some(q) = self.known_peer(id.peer) {
-                self.deps.insert((q, id.counter, rec));
+                self.deps.insert(q, id.counter, rec);
             }
         }
     }
@@ -1924,7 +1948,7 @@ impl Doc {
     }
 
     fn push_dependents(&self, q: u32, s: u64, e: u64, heap: &mut BinaryHeap<Reverse<(u32, u64)>>) {
-        for &(_, _, r) in self.deps.range((q, s, 0)..(q, e, 0)) {
+        for r in self.deps.range(q, s, e) {
             heap.push(Reverse((r, 0)));
         }
     }

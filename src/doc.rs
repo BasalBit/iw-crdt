@@ -1,7 +1,7 @@
 //! The document: its state, how it is found (pieces by id, by position, by
 //! element index), and reading it.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -189,7 +189,7 @@ pub struct Doc {
     pub(crate) mark_of: HashMap<(u32, u64), u32>,
     /// (peer index, counter, log index): the insertions whose left neighbour
     /// or `rv` is that element.
-    pub(crate) deps: BTreeSet<(u32, u64, u32)>,
+    pub(crate) deps: crate::deps::Deps,
     /// Fields written after their object was made: (peer index, counter, key).
     pub(crate) fields: BTreeMap<(u32, u64, Arc<str>), Reg>,
     /// Entries of the named maps: (map, key).
@@ -277,7 +277,7 @@ impl Doc {
             my_seen: None,
             marks: Vec::new(),
             mark_of: HashMap::new(),
-            deps: BTreeSet::new(),
+            deps: crate::deps::Deps::default(),
             fields: BTreeMap::new(),
             maps: BTreeMap::new(),
             places: BTreeMap::new(),
@@ -1404,6 +1404,11 @@ impl Doc {
     /// pending operations none of which is ready). O(n).
     pub fn check_invariants(&self) -> Result<(), String> {
         self.rope.check()?;
+        if self.deps.all() != self.deps_from_the_log() {
+            return Err(
+                "the insertions by their neighbours (deps) are not those of the log".into(),
+            );
+        }
         let mut seen = 0u64;
         for &l in self.rope.order() {
             for (idx, p) in self.rope.leaves[l as usize].pieces.iter().enumerate() {

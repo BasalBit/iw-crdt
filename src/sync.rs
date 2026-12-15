@@ -164,6 +164,7 @@ impl Doc {
         d.current = None;
         d.changes.clear();
         r?;
+        d.deps.compact();
         Ok(d)
     }
 

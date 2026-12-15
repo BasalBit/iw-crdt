@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased (0.2.1)
+
+No change of the format or of the API; the bytes written are the same. Less memory, the same
+costs: a document loaded from a snapshot of 200,000 edits holds 114.4 MiB where 0.2.0 held 130.0.
+
+- The rope's leaves grow by eight pieces at a time and give their room back after a split and a
+  removal (a leaf's `Vec` doubled to 128 and was never shrunk).
+- The walk forest's sections by left (`walk_kids`, `walk_starts`) keep their heads as sorted pairs
+  (element, head), in a `Vec` while there are few and an ordered set past 16; the undone heads by
+  their left section and the followers by target are one ordered set of (key, head) each. They
+  held a set per element or per key.
+- A list of `Labels` (a gap's positions, the list's order of sections) is a sorted `Vec` while it
+  holds 16 items or fewer, an ordered map past that.
+- The insertions by their neighbours (`deps`) are 16 bytes an entry, in a sorted `Vec` with a
+  small ordered set of the newest merged into it, and compacted at the end of a load
+  (`check_invariants` holds them against the log).
+
 ## 0.2.0, 2026-12-12
 
 Format version 4. 0.2.0 writes version 4 and reads 1 to 4; 0.1.0 refuses version 4 whole

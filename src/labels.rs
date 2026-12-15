@@ -44,13 +44,149 @@ fn spread(lo: u64, hi: u64, j: u64, m: u64) -> u64 {
 /// A list of items in the order of their labels.
 #[derive(Clone, Debug)]
 pub(crate) struct Labels<T> {
-    map: BTreeMap<u64, T>,
+    map: LMap<T>,
 }
 
 impl<T> Default for Labels<T> {
     fn default() -> Labels<T> {
         Labels {
-            map: BTreeMap::new(),
+            map: LMap::Small(Vec::new()),
+        }
+    }
+}
+
+/// The items by label: a sorted `Vec` while there are few (most lists of a document hold one or
+/// two: a gap's positions), an ordered map past [`SMALL`], so a short list costs a few dozen bytes
+/// (a map's first node costs hundreds) and a long one is still read and changed in logarithmic
+/// time.
+#[derive(Clone, Debug)]
+enum LMap<T> {
+    Small(Vec<(u64, T)>),
+    Large(BTreeMap<u64, T>),
+}
+
+/// The most items kept in the sorted `Vec`; a map that comes down to half of it is a `Vec` again.
+const SMALL: usize = 16;
+
+impl<T: Copy> LMap<T> {
+    fn from_sorted(v: Vec<(u64, T)>) -> LMap<T> {
+        if v.len() > SMALL {
+            LMap::Large(v.into_iter().collect())
+        } else {
+            LMap::Small(v)
+        }
+    }
+
+    fn len(&self) -> usize {
+        match self {
+            LMap::Small(v) => v.len(),
+            LMap::Large(m) => m.len(),
+        }
+    }
+
+    fn get(&self, l: u64) -> Option<T> {
+        match self {
+            LMap::Small(v) => v.binary_search_by_key(&l, |x| x.0).ok().map(|i| v[i].1),
+            LMap::Large(m) => m.get(&l).copied(),
+        }
+    }
+
+    fn last(&self) -> Option<(u64, T)> {
+        match self {
+            LMap::Small(v) => v.last().copied(),
+            LMap::Large(m) => m.last_key_value().map(|(l, t)| (*l, *t)),
+        }
+    }
+
+    /// The last item labelled below `l`.
+    fn before(&self, l: u64) -> Option<(u64, T)> {
+        match self {
+            LMap::Small(v) => {
+                let i = v.partition_point(|x| x.0 < l);
+                i.checked_sub(1).map(|i| v[i])
+            }
+            LMap::Large(m) => m.range(..l).next_back().map(|(l, t)| (*l, *t)),
+        }
+    }
+
+    /// The items labelled above `l`, in order.
+    fn after(&self, l: u64) -> Box<dyn Iterator<Item = (u64, T)> + '_> {
+        match self {
+            LMap::Small(v) => {
+                let i = v.partition_point(|x| x.0 <= l);
+                Box::new(v[i..].iter().copied())
+            }
+            LMap::Large(m) => Box::new(m.range((Excluded(l), Unbounded)).map(|(l, t)| (*l, *t))),
+        }
+    }
+
+    /// The items labelled in `a .. b`, in order.
+    fn range(&self, a: u64, b: u64) -> Box<dyn Iterator<Item = (u64, T)> + '_> {
+        match self {
+            LMap::Small(v) => {
+                let i = v.partition_point(|x| x.0 < a);
+                let j = v.partition_point(|x| x.0 < b).max(i);
+                Box::new(v[i..j].iter().copied())
+            }
+            LMap::Large(m) => Box::new(m.range(a..b).map(|(l, t)| (*l, *t))),
+        }
+    }
+
+    fn iter(&self) -> Box<dyn Iterator<Item = (u64, T)> + '_> {
+        match self {
+            LMap::Small(v) => Box::new(v.iter().copied()),
+            LMap::Large(m) => Box::new(m.iter().map(|(l, t)| (*l, *t))),
+        }
+    }
+
+    fn insert(&mut self, l: u64, t: T) {
+        match self {
+            LMap::Small(v) => {
+                match v.binary_search_by_key(&l, |x| x.0) {
+                    Ok(i) => v[i].1 = t,
+                    Err(i) => {
+                        if v.len() == v.capacity() {
+                            v.reserve_exact(4);
+                        }
+                        v.insert(i, (l, t));
+                    }
+                }
+                if v.len() > SMALL {
+                    let m = std::mem::take(v).into_iter().collect();
+                    *self = LMap::Large(m);
+                }
+            }
+            LMap::Large(m) => {
+                m.insert(l, t);
+            }
+        }
+    }
+
+    fn remove(&mut self, l: u64) -> Option<T> {
+        match self {
+            LMap::Small(v) => {
+                let i = v.binary_search_by_key(&l, |x| x.0).ok()?;
+                let t = v.remove(i).1;
+                if v.capacity() >= v.len() + 8 {
+                    v.shrink_to(v.len() + 2);
+                }
+                Some(t)
+            }
+            LMap::Large(m) => {
+                let t = m.remove(&l)?;
+                if m.len() <= SMALL / 2 {
+                    let v = std::mem::take(m).into_iter().collect();
+                    *self = LMap::Small(v);
+                }
+                Some(t)
+            }
+        }
+    }
+
+    fn take_all(&mut self) -> Vec<(u64, T)> {
+        match std::mem::replace(self, LMap::Small(Vec::new())) {
+            LMap::Small(v) => v,
+            LMap::Large(m) => m.into_iter().collect(),
         }
     }
 }
@@ -61,39 +197,37 @@ impl<T: Copy> Labels<T> {
     }
 
     pub(crate) fn is_empty(&self) -> bool {
-        self.map.is_empty()
+        self.map.len() == 0
     }
 
     /// The item labelled `l`.
     pub(crate) fn get(&self, l: u64) -> Option<T> {
-        self.map.get(&l).copied()
+        self.map.get(l)
     }
 
     /// The last item, with its label.
     pub(crate) fn last(&self) -> Option<(u64, T)> {
-        self.map.last_key_value().map(|(l, t)| (*l, *t))
+        self.map.last()
     }
 
     /// The item right before the one labelled `l`, with its label.
     pub(crate) fn before(&self, l: u64) -> Option<(u64, T)> {
-        self.map.range(..l).next_back().map(|(l, t)| (*l, *t))
+        self.map.before(l)
     }
 
     /// The items after label `l` (0: every item), in order, with their labels.
     pub(crate) fn after(&self, l: u64) -> impl Iterator<Item = (u64, T)> + '_ {
-        self.map
-            .range((Excluded(l), Unbounded))
-            .map(|(l, t)| (*l, *t))
+        self.map.after(l)
     }
 
     /// Every item, in order, with its label.
     pub(crate) fn iter(&self) -> impl Iterator<Item = (u64, T)> + '_ {
-        self.map.iter().map(|(l, t)| (*l, *t))
+        self.map.iter()
     }
 
     /// Takes the item labelled `l` out.
     pub(crate) fn remove(&mut self, l: u64) -> Option<T> {
-        self.map.remove(&l)
+        self.map.remove(l)
     }
 
     /// Puts `items`, in order, right after the item labelled `prev` (`None`: before every item).
@@ -115,7 +249,7 @@ impl<T: Copy> Labels<T> {
             // middle of the labels a step apart where they fit, and built whole (its nodes full,
             // where items put one at a time leave them half full).
             let mut all: Vec<T> = Vec::with_capacity(self.map.len() + items.len());
-            let mut old = std::mem::take(&mut self.map).into_iter().peekable();
+            let mut old = self.map.take_all().into_iter().peekable();
             while let Some((_, t)) = old.next_if(|(l, _)| prev.is_some_and(|p| *l <= p)) {
                 all.push(t);
             }
@@ -123,30 +257,27 @@ impl<T: Copy> Labels<T> {
             all.extend(old.map(|(_, t)| t));
             let m = all.len() as u64;
             let stepped = middle as u128 + STEP as u128 * m as u128 <= TOP as u128;
-            self.map = all
-                .into_iter()
-                .enumerate()
-                .map(|(j, t)| {
-                    let j = j as u64;
-                    let l = if stepped {
-                        middle + STEP * j
-                    } else {
-                        spread(0, TOP + 1, j, m)
-                    };
-                    (l, t)
-                })
-                .collect();
+            self.map = LMap::from_sorted(
+                all.into_iter()
+                    .enumerate()
+                    .map(|(j, t)| {
+                        let j = j as u64;
+                        let l = if stepped {
+                            middle + STEP * j
+                        } else {
+                            spread(0, TOP + 1, j, m)
+                        };
+                        (l, t)
+                    })
+                    .collect(),
+            );
             for (l, t) in self.map.iter() {
-                placed(*t, *l);
+                placed(t, l);
             }
             return;
         }
         let lo = prev.unwrap_or(0);
-        let hi = self
-            .map
-            .range((Excluded(lo), Unbounded))
-            .next()
-            .map_or(TOP + 1, |(l, _)| *l);
+        let hi = self.map.after(lo).next().map_or(TOP + 1, |(l, _)| l);
         if hi - lo > k {
             // At an end, a step from the item there; elsewhere, evenly between the two.
             let steps = STEP as u128 * k as u128;
@@ -177,7 +308,7 @@ impl<T: Copy> Labels<T> {
             let base = lo & !(size - 1);
             let half = size / 2;
             let other = if lo & half == 0 { base + half } else { base };
-            count += self.map.range(other..other + half).count() as u64;
+            count += self.map.range(other, other + half).count() as u64;
             // (The labels it can give: 0 and past `TOP` are not labels.)
             let (a, b) = (base.max(1) - 1, (base + size).min(TOP + 1));
             let m = count + k;
@@ -188,11 +319,11 @@ impl<T: Copy> Labels<T> {
             // room for as many items as memory can hold.)
             assert!(i < LEVELS, "more items than labels");
         };
-        let old: Vec<u64> = self.map.range(base + 1..end).map(|(l, _)| *l).collect();
+        let old: Vec<u64> = self.map.range(base + 1, end).map(|(l, _)| l).collect();
         let at = old.partition_point(|l| *l <= lo);
         let mut all: Vec<T> = Vec::with_capacity(old.len() + items.len());
         for l in &old {
-            all.push(self.map.remove(l).expect("listed"));
+            all.push(self.map.remove(*l).expect("listed"));
         }
         let tail = all.split_off(at);
         all.extend_from_slice(items);

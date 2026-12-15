@@ -147,7 +147,7 @@ impl Doc {
                     self.forget_copies(me, first, end);
                     for id in [left, rv].into_iter().flatten() {
                         if let Some(q) = self.known_peer(id.peer) {
-                            self.deps.remove(&(q, id.counter, rec));
+                            self.deps.remove(q, id.counter, rec);
                         }
                     }
                     self.log.pop(me);

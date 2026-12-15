@@ -9,6 +9,10 @@
 /// The most pieces a leaf holds before it is split in two.
 pub(crate) const LEAF_MAX: usize = 64;
 
+/// How many pieces a leaf's room grows by when it is full, and how much spare room it keeps after
+/// a split or a removal (a leaf's `Vec` doubling would leave most leaves half empty).
+const GROW: usize = 8;
+
 /// A run of elements of one operation, contiguous in ids and in the list,
 /// with one state.
 #[derive(Clone, Copy, Debug)]
@@ -340,7 +344,12 @@ impl Rope {
     /// two; the result is where the piece is now and, if a split happened, the
     /// new leaf (whose pieces moved: the caller updates its index of them).
     pub fn insert(&mut self, leaf: u32, at: usize, piece: Piece) -> ((u32, usize), Option<u32>) {
-        self.leaves[leaf as usize].pieces.insert(at, piece);
+        let pieces = &mut self.leaves[leaf as usize].pieces;
+        if pieces.len() == pieces.capacity() {
+            // Grown by a few pieces at a time, never doubled: most leaves are never full.
+            pieces.reserve_exact(GROW);
+        }
+        pieces.insert(at, piece);
         if self.leaves[leaf as usize].pieces.len() <= LEAF_MAX {
             self.refresh(leaf);
             return ((leaf, at), None);
@@ -355,6 +364,8 @@ impl Rope {
         nl.sums = nl.computed();
         let old = &mut self.leaves[leaf as usize];
         old.sums = old.computed();
+        // The room the moved half held is given back.
+        old.pieces.shrink_to(half + GROW);
         self.leaves.push(nl);
         let r = self.rank[leaf as usize] as usize;
         self.order.insert(r + 1, new);
@@ -369,7 +380,11 @@ impl Rope {
 
     /// Takes a piece out (a leaf may come to be empty).
     pub fn remove(&mut self, leaf: u32, at: usize) {
-        self.leaves[leaf as usize].pieces.remove(at);
+        let pieces = &mut self.leaves[leaf as usize].pieces;
+        pieces.remove(at);
+        if pieces.capacity() >= pieces.len() + 2 * GROW {
+            pieces.shrink_to(pieces.len() + GROW);
+        }
         self.refresh(leaf);
     }
 
