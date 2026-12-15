@@ -13,6 +13,30 @@
 //!   other snapshots separated by `:` (a long run's of Inner Word). Ignored: run in release.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicIsize, Ordering};
+
+/// The bytes allocated and not freed (for `memory_against_020`).
+struct Counting;
+static LIVE: AtomicIsize = AtomicIsize::new(0);
+unsafe impl std::alloc::GlobalAlloc for Counting {
+    unsafe fn alloc(&self, l: std::alloc::Layout) -> *mut u8 {
+        LIVE.fetch_add(l.size() as isize, Ordering::Relaxed);
+        unsafe { std::alloc::System.alloc(l) }
+    }
+    unsafe fn dealloc(&self, p: *mut u8, l: std::alloc::Layout) {
+        LIVE.fetch_sub(l.size() as isize, Ordering::Relaxed);
+        unsafe { std::alloc::System.dealloc(p, l) }
+    }
+    unsafe fn realloc(&self, p: *mut u8, l: std::alloc::Layout, new: usize) -> *mut u8 {
+        LIVE.fetch_add(new as isize - l.size() as isize, Ordering::Relaxed);
+        unsafe { std::alloc::System.realloc(p, l, new) }
+    }
+}
+#[global_allocator]
+static COUNTING: Counting = Counting;
+fn live() -> isize {
+    LIVE.load(Ordering::Relaxed)
+}
 
 /// A workload, the same for both versions (a macro: the two crates have their own types).
 macro_rules! workload {
@@ -457,6 +481,82 @@ fn costs_against_020() {
             "same_bytes: {name:<24} 0.2.0 {:>9.4} ms   now {:>9.4} ms",
             median(&old_rows, k),
             median(&now_rows, k)
+        );
+    }
+}
+
+/// The memory of a document against 0.2.0's, in one process (a counting allocator): live, a
+/// replica after `SAME_BYTES_LIVE` (50,000) edits of the workload, and loaded, each snapshot of
+/// `SAME_BYTES_DUMPS` and `SAME_BYTES_EXTRA`; in MiB and in bytes an operation of the log.
+#[test]
+#[ignore = "a measurement: run in release, alone (--test-threads 1)"]
+fn memory_against_020() {
+    let n: usize = std::env::var("SAME_BYTES_LIVE")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(50_000);
+    let say = |what: &str, old: (isize, u32), now: (isize, u32)| {
+        let mib = |b: isize| b as f64 / (1 << 20) as f64;
+        eprintln!(
+            "same_bytes: {what:<28} 0.2.0 {:>7.2} MiB {:>5.0} B/op   now {:>7.2} MiB {:>5.0} B/op ({} operations)",
+            mib(old.0),
+            old.0 as f64 / f64::from(old.1),
+            mib(now.0),
+            now.0 as f64 / f64::from(now.1),
+            now.1
+        );
+    };
+    macro_rules! live_doc {
+        ($m:ident) => {{
+            let before = live();
+            let (mut a, mut b) = $m::new_pair();
+            let mut r = $m::Rng(0x9E37_79B9_7F4A_7C15);
+            $m::run(&mut a, &mut b, &mut r, 0, n);
+            drop(b);
+            let bytes = live() - before;
+            let records = a.stats().records;
+            drop(a);
+            (bytes, records)
+        }};
+    }
+    let old = live_doc!(old);
+    let now = live_doc!(now);
+    say(&format!("live after {n} edits"), old, now);
+    let mut files = Vec::new();
+    if let Ok(dir) = std::env::var("SAME_BYTES_DUMPS") {
+        for k in [0usize, 50_000, 100_000, 200_000] {
+            let f = PathBuf::from(&dir).join(format!("old-{k}.snap"));
+            if f.exists() && k > 0 {
+                files.push(f);
+            }
+        }
+    }
+    if let Ok(extra) = std::env::var("SAME_BYTES_EXTRA") {
+        files.extend(
+            extra
+                .split(':')
+                .filter(|s| !s.is_empty())
+                .map(PathBuf::from),
+        );
+    }
+    for f in files {
+        let bytes = std::fs::read(&f).unwrap();
+        macro_rules! loaded {
+            ($m:ident) => {{
+                let before = live();
+                let d = $m::load(1, &bytes).unwrap();
+                let b = live() - before;
+                let records = d.stats().records;
+                drop(d);
+                (b, records)
+            }};
+        }
+        let old = loaded!(old);
+        let now = loaded!(now);
+        say(
+            &format!("loaded {}", f.file_name().unwrap().to_string_lossy()),
+            old,
+            now,
         );
     }
 }
