@@ -81,6 +81,7 @@ fn mem_probe() {
     let mut d = load(&snap);
     let whole = live() - before;
     let ops = d.log.len();
+    histogram(&d);
     let t = Instant::now();
     let rebuilt = d.deps_from_the_log();
     let rebuild_ms = t.elapsed().as_secs_f64() * 1e3;
@@ -123,6 +124,26 @@ fn mem_probe() {
         part(&mut d, |d| d.sections.positions = Default::default()),
     ));
     rows.push(("deps", part(&mut d, |d| d.deps = Default::default())));
+    let (mut writes, mut room, mut regs) = (0usize, 0usize, 0usize);
+    for r in d
+        .fields
+        .values()
+        .chain(d.maps.values())
+        .chain(d.places.values())
+    {
+        writes += r.writes.len();
+        room += r.writes.capacity();
+        regs += 1;
+    }
+    eprintln!("mem_probe: {regs} registers hold {writes} writes in room for {room}");
+    rows.push((
+        "the registers",
+        part(&mut d, |d| {
+            d.fields = Default::default();
+            d.maps = Default::default();
+            d.places = Default::default();
+        }),
+    ));
     drop(d);
     eprintln!(
         "mem_probe: {path}: {} bytes of snapshot, {ops} operations, loaded {:.2} MiB",
@@ -204,4 +225,33 @@ fn mem_probe() {
         "mem_probe: the first mark operation after the load {:.3} ms (median of 5; worst {:.3}), a second {:.3} ms (worst {:.3})",
         firsts[2], firsts[4], seconds[2], seconds[4]
     );
+}
+
+/// The operations of the log by kind, the sizes of an operation and of its parts, and how many
+/// allocations the insertions' parts take.
+fn histogram(d: &Doc) {
+    use crate::op::Body;
+    let mut rows: std::collections::BTreeMap<u8, usize> = Default::default();
+    let mut parts: std::collections::HashSet<*const crate::op::InsParts> = Default::default();
+    let mut inserts = 0usize;
+    for i in 0..d.log.len() {
+        let op = d.log.get(i);
+        *rows.entry(op.tag()).or_default() += 1;
+        if let Body::Text { ins, .. } | Body::Embed { ins, .. } = &op.body {
+            inserts += 1;
+            parts.insert(std::sync::Arc::as_ptr(ins));
+        }
+    }
+    eprintln!(
+        "mem_probe: size_of Op {} Body {} Value {} Write {} Option<Id> {}; {inserts} insertions hold {} allocations of their parts",
+        std::mem::size_of::<crate::op::Op>(),
+        std::mem::size_of::<Body>(),
+        std::mem::size_of::<Value>(),
+        std::mem::size_of::<crate::op::Write>(),
+        std::mem::size_of::<Option<crate::Id>>(),
+        parts.len()
+    );
+    for (tag, n) in rows {
+        eprintln!("mem_probe:   tag {tag:>2}: {n:>7} operations");
+    }
 }

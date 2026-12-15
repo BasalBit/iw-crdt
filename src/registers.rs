@@ -196,8 +196,8 @@ impl Doc {
             Body::Field { write, .. }
             | Body::MapSet { write, .. }
             | Body::KeyBack { write, .. } => Some(write),
-            Body::Move { heads, order, .. } => {
-                self.head_index(heads, order, k)?;
+            Body::Move(m) => {
+                self.head_index(&m.heads, &m.order, k)?;
                 Some(&crate::op::MOVE_CHOICE)
             }
             _ => None,
@@ -209,8 +209,8 @@ impl Doc {
     fn write_id(&self, rec: u32, k: Option<&RegKey>) -> Id {
         let op = self.log.get(rec);
         match &op.body {
-            Body::Move { heads, order, .. } => {
-                let i = self.head_index(heads, order, k).unwrap_or(0) as u64;
+            Body::Move(m) => {
+                let i = self.head_index(&m.heads, &m.order, k).unwrap_or(0) as u64;
                 Id::new(op.id.peer, op.id.counter + i)
             }
             _ => op.id,
@@ -725,11 +725,11 @@ impl Doc {
     pub(crate) fn regs_of(&self, rec: u32) -> Vec<RegKey> {
         let op = self.log.get(rec);
         match &op.body {
-            Body::Move { heads, .. } => {
+            Body::Move(m) => {
                 if !self.sections.moved.contains(&rec) {
                     return Vec::new();
                 }
-                heads
+                m.heads
                     .iter()
                     .filter_map(|h| {
                         let q = self.known_peer(h.peer)?;
@@ -777,6 +777,17 @@ impl Doc {
         }
     }
 
+    /// Gives back the room the registers' write lists keep to spare (the end of a load).
+    pub(crate) fn settle_registers(&mut self) {
+        let regs = self.fields.values_mut();
+        for r in regs
+            .chain(self.maps.values_mut())
+            .chain(self.places.values_mut())
+        {
+            r.writes.shrink_to_fit();
+        }
+    }
+
     pub(crate) fn integrate_reg(&mut self, rec: u32) {
         let stamp = self.log.get(rec).stamp();
         for key in self.regs_of(rec) {
@@ -808,6 +819,11 @@ impl Doc {
                 Box::new(y)
             });
             let r = self.reg_mut(&key);
+            // (A register keeps every write for ever: its room grows by half, not double, and a
+            // load ends with none to spare, `settle_registers`.)
+            if r.writes.len() == r.writes.capacity() {
+                r.writes.reserve_exact((r.writes.len() / 2).max(1));
+            }
             r.writes.push(rec);
             if let Some(y) = made {
                 r.yields = Some(y);
@@ -854,10 +870,7 @@ impl Doc {
                 let op = self.log.get(r);
                 if matches!(
                     op.body,
-                    Body::Field { .. }
-                        | Body::MapSet { .. }
-                        | Body::Move { .. }
-                        | Body::KeyBack { .. }
+                    Body::Field { .. } | Body::MapSet { .. } | Body::Move(_) | Body::KeyBack { .. }
                 ) {
                     for k in self.regs_of(r) {
                         if seen.insert(k.clone()) {
@@ -1088,7 +1101,7 @@ impl Doc {
         let w = self.write_of(rec, Some(k))?;
         match &self.log.get(rec).body {
             // (A move keeps no value for its choices: each is told by its position.)
-            Body::Move { .. } => Some(crate::op::position_value(id)),
+            Body::Move(_) => Some(crate::op::position_value(id)),
             _ => w.value().cloned(),
         }
     }

@@ -161,7 +161,7 @@ impl Doc {
                     op.len -= chars;
                     if let Body::Text { text, .. } = &mut op.body {
                         let n = text.len() - bytes;
-                        text.truncate(n);
+                        *text = text[..n].into();
                     }
                     self.vv[me as usize] = end - chars;
                 }
@@ -172,8 +172,8 @@ impl Doc {
                         Body::Delete { targets, .. } => Some(targets.clone()),
                         _ => None,
                     };
-                    let is_mark = matches!(op.body, Body::Mark { .. });
-                    let moved = matches!(op.body, Body::Move { .. });
+                    let is_mark = matches!(op.body, Body::Mark(_));
+                    let moved = matches!(op.body, Body::Move(_));
                     if targets.is_some() {
                         self.unnote_repeats(rec);
                         if self.sections.head_dels.last() == Some(&rec) {

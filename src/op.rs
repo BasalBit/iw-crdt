@@ -101,7 +101,8 @@ pub(crate) enum Write {
     /// of its register that its writer had not integrated (`seen`, the writer's version vector
     /// without its own peer) stands. A firm write is a `Choice`, or a `Back` of a `Choice` or of
     /// what the register was before any write.
-    Yielding { value: Value, seen: Vv },
+    /// (`seen` boxed: a write is then 40 bytes, and a field operation fits the operation's body.)
+    Yielding { value: Value, seen: Box<Vv> },
     /// What an undo puts back: the value another write (`of`; none: what the
     /// register was before any) gave it. `None`: no value, as never written.
     Back {
@@ -127,55 +128,99 @@ impl Write {
     }
 }
 
-/// What an operation does.
+/// What an insertion carries beside its place and its content: mostly nothing, and then one
+/// allocation shared by all of them ([`ins`]); consecutive insertions with the same parts share
+/// one too (the decoder and the writer keep the last).
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct InsParts {
+    /// The mark operations its writer had.
+    pub seen: Vv,
+    /// The elements' own marks.
+    pub marks: Pairs,
+    /// Which elements they are copies of (a move).
+    pub copies: Copies,
+}
+
+/// An insertion's [`InsParts`].
+pub(crate) type Ins = Arc<InsParts>;
+
+/// The parts of an insertion: the one shared allocation when all three are empty.
+pub(crate) fn ins(seen: Vv, marks: Pairs, copies: Copies) -> Ins {
+    if seen.is_empty() && marks.is_empty() && copies.is_empty() {
+        static NONE: OnceLock<Ins> = OnceLock::new();
+        return NONE
+            .get_or_init(|| {
+                Arc::new(InsParts {
+                    seen: no_vv(),
+                    marks: no_pairs(),
+                    copies: no_copies(),
+                })
+            })
+            .clone();
+    }
+    Arc::new(InsParts {
+        seen,
+        marks,
+        copies,
+    })
+}
+
+/// The same parts as `last` when they are equal (one allocation for a run of insertions).
+pub(crate) fn ins_like(last: &mut Option<Ins>, made: Ins) -> Ins {
+    if let Some(l) = last
+        && (Arc::ptr_eq(l, &made) || **l == *made)
+    {
+        return l.clone();
+    }
+    *last = Some(made.clone());
+    made
+}
+
+/// What an embed carries beside its place and its insertion's parts.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct EmbedParts {
+    /// Its first fields.
+    pub fields: Pairs,
+    /// It is the head of a section, whose initial key is these positions and itself
+    /// (`sections.rs`); `None`: a plain embed.
+    pub head: Option<Prefix>,
+}
+
+/// What an operation does. Kept small (the log holds every operation for ever): the rare and
+/// large variants are boxed, an insertion's parts are shared ([`InsParts`]).
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Body {
     /// Characters, one element each, inserted between `left` and the element
     /// after it (`right`, which is what the order needs); `rv` is the visible
     /// element after the insertion point at the writer (what marks are decided
-    /// by), `seen` the mark operations the writer had, `marks` the characters'
-    /// own marks, `copies` which elements they are copies of (a move).
+    /// by), `ins` the mark operations the writer had, the characters'
+    /// own marks and which elements they are copies of (a move).
     Text {
         left: Option<Id>,
         right: Option<Id>,
         rv: Option<Id>,
-        seen: Vv,
-        marks: Pairs,
-        copies: Copies,
-        text: String,
+        ins: Ins,
+        text: Box<str>,
     },
-    /// One embedded object with its first fields. `head`: it is the head of a section, whose
-    /// initial key is these positions and itself (`sections.rs`); `None`: a plain embed.
+    /// One embedded object with its first fields, and whether it is the head of a section
+    /// ([`EmbedParts`]).
     Embed {
         left: Option<Id>,
         right: Option<Id>,
         rv: Option<Id>,
-        seen: Vv,
-        marks: Pairs,
-        copies: Copies,
-        fields: Pairs,
-        head: Option<Prefix>,
+        ins: Ins,
+        parts: Box<EmbedParts>,
     },
     /// Elements made invisible (ranges sorted and disjoint).
     Delete {
-        targets: Vec<IdRange>,
+        targets: Box<[IdRange]>,
         /// FORMAT 4 (tag 17, a deletion again): the deletions of its writer's own (tag 3 or 17)
         /// that this one repeats: a redo deletes anew what its step's deletions deleted, and
         /// names them, so that a link whose cause is one of them still holds. Empty for tag 3.
         repeats: Prefix,
     },
-    /// A mark set (or cleared with `Null`) over the elements of a range its
-    /// writer had, those deleted between the first and the last it saw
-    /// included (`direct`, sorted and disjoint).
-    Mark {
-        key: Arc<str>,
-        value: Value,
-        rule: Expand,
-        reach: Reach,
-        stops: Arc<str>,
-        vv: Vv,
-        direct: Vec<IdRange>,
-    },
+    /// A mark set (or cleared with `Null`): [`SetMark`].
+    Mark(Box<SetMark>),
     /// A field of an embedded object written.
     Field {
         target: Id,
@@ -189,44 +234,72 @@ pub(crate) enum Body {
         write: Write,
     },
     /// Undo counts of this peer's own earlier operations.
-    Undo { targets: Vec<UndoTarget> },
-    /// The sections of `heads` shown, in that order, at a place: `heads.len()` positions
-    /// (this operation's counters) inserted into the positions list of `gap` (a head; none:
-    /// the end of the list) between `left` and `right` (positions of that list), and for each
-    /// head a choice of its key: `prefix`, its position, itself (`sections.rs`). The choices
-    /// keep no copy of their keys: a choice is named by its position, which is enough to tell
-    /// it from every other (`MOVE_CHOICE`), and its key is made from the move when it is read
-    /// (`Doc::choice_prefix`), so a move holds its heads and its prefix once, whatever their
-    /// numbers. `order` is the places of `heads` in the order of their ids ([`head_order`]),
-    /// so that the place of a head in the move is found by a binary search and not by a scan of
-    /// every head (a scan for each head is the square of the heads).
-    Move {
-        heads: Prefix,
-        prefix: Prefix,
-        gap: Option<Id>,
-        left: Option<Id>,
-        right: Option<Id>,
-        order: HeadOrder,
-        /// FORMAT 4 (tag 16): the places `i` (ascending, `1 <= i < heads.len()`) of the heads
-        /// whose choices are **linked** to the head named before them: while such a link is in
-        /// force, the head is shown right after the part of that head's text it continues,
-        /// wherever that is (`sections.rs`, "Links"). Empty for a move of version 3 (tag 13).
-        links: Arc<[u32]>,
-        /// FORMAT 4 (tag 16): the linked choices (ids of linked places of earlier
-        /// moves, none twice) this move **releases**: while this move has effect and is on, each
-        /// of them is out of force. A writer names the linked choices it has seen: a release never
-        /// takes a link its writer had not heard of. Empty for tag 13.
-        releases: Prefix,
-        /// FORMAT 4 (tag 16): for each linked place (parallel to `links`), its **causes**: what
-        /// hid the head when the move was made, each the head itself (its insertion was off) or
-        /// a deletion (tag 3 or 17) that was on and named it. A link holds while one of them
-        /// still hides the head, or while the head is visible and its place register shows the
-        /// linked choice.
-        causes: Arc<[Prefix]>,
-    },
+    Undo { targets: Box<[UndoTarget]> },
+    /// Sections shown at a place: [`MoveOp`].
+    Move(Box<MoveOp>),
     /// What an undo or a redo shows of the key of the section of `head`: the key its choice
     /// `of` gave it (none: its initial key). `write` is that, as the registers keep it.
     KeyBack { head: Id, write: Write },
+}
+
+impl Body {
+    /// An insertion's parts; `None` for any other operation.
+    pub fn ins(&self) -> Option<&InsParts> {
+        match self {
+            Body::Text { ins, .. } | Body::Embed { ins, .. } => Some(ins),
+            _ => None,
+        }
+    }
+}
+
+/// A mark set (or cleared with `Null`) over the elements of a range its
+/// writer had, those deleted between the first and the last it saw
+/// included (`direct`, sorted and disjoint).
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct SetMark {
+    pub key: Arc<str>,
+    pub value: Value,
+    pub rule: Expand,
+    pub reach: Reach,
+    pub stops: Arc<str>,
+    pub vv: Vv,
+    pub direct: Box<[IdRange]>,
+}
+
+/// The sections of `heads` shown, in that order, at a place: `heads.len()` positions
+/// (this operation's counters) inserted into the positions list of `gap` (a head; none:
+/// the end of the list) between `left` and `right` (positions of that list), and for each
+/// head a choice of its key: `prefix`, its position, itself (`sections.rs`). The choices
+/// keep no copy of their keys: a choice is named by its position, which is enough to tell
+/// it from every other (`MOVE_CHOICE`), and its key is made from the move when it is read
+/// (`Doc::choice_prefix`), so a move holds its heads and its prefix once, whatever their
+/// numbers. `order` is the places of `heads` in the order of their ids ([`head_order`]),
+/// so that the place of a head in the move is found by a binary search and not by a scan of
+/// every head (a scan for each head is the square of the heads).
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct MoveOp {
+    pub heads: Prefix,
+    pub prefix: Prefix,
+    pub gap: Option<Id>,
+    pub left: Option<Id>,
+    pub right: Option<Id>,
+    pub order: HeadOrder,
+    /// FORMAT 4 (tag 16): the places `i` (ascending, `1 <= i < heads.len()`) of the heads
+    /// whose choices are **linked** to the head named before them: while such a link is in
+    /// force, the head is shown right after the part of that head's text it continues,
+    /// wherever that is (`sections.rs`, "Links"). Empty for a move of version 3 (tag 13).
+    pub links: Arc<[u32]>,
+    /// FORMAT 4 (tag 16): the linked choices (ids of linked places of earlier
+    /// moves, none twice) this move **releases**: while this move has effect and is on, each
+    /// of them is out of force. A writer names the linked choices it has seen: a release never
+    /// takes a link its writer had not heard of. Empty for tag 13.
+    pub releases: Prefix,
+    /// FORMAT 4 (tag 16): for each linked place (parallel to `links`), its **causes**: what
+    /// hid the head when the move was made, each the head itself (its insertion was off) or
+    /// a deletion (tag 3 or 17) that was on and named it. A link holds while one of them
+    /// still hides the head, or while the head is visible and its place register shows the
+    /// linked choice.
+    pub causes: Arc<[Prefix]>,
 }
 
 /// Positions, or heads: the components of a key but its last, or the heads a move names.
@@ -284,6 +357,9 @@ pub(crate) fn position_value(id: Id) -> Value {
     Value::Bytes(b.into())
 }
 
+/// What [`Op::weight`] counts for the operation itself: its size in 0.2.0.
+const OP_WEIGHT: usize = 200;
+
 /// An operation: its first id, its Lamport time (each element of a text takes
 /// one), how many counters it takes, and what it does.
 #[derive(Clone, Debug, PartialEq)]
@@ -320,7 +396,7 @@ impl Op {
                     17
                 }
             }
-            Body::Mark { .. } => 4,
+            Body::Mark(_) => 4,
             Body::Field { write, .. } => {
                 if write.is_back() {
                     8
@@ -338,10 +414,8 @@ impl Op {
                 }
             }
             Body::Undo { .. } => 7,
-            Body::Move {
-                links, releases, ..
-            } => {
-                if links.is_empty() && releases.is_empty() {
+            Body::Move(m) => {
+                if m.links.is_empty() && m.releases.is_empty() {
                     13
                 } else {
                     16
@@ -363,34 +437,18 @@ impl Op {
         let pairs = |p: &Pairs| -> usize { p.iter().map(|(_, v)| 48 + value(v)).sum() };
         // The operation, and its place among those that wait.
         let held = match &self.body {
-            Body::Text {
-                seen,
-                marks,
-                copies,
-                text,
-                ..
-            } => seen.len() * 16 + pairs(marks) + copies.len() * 32 + text.len(),
-            Body::Embed {
-                seen,
-                marks,
-                copies,
-                fields,
-                head,
-                ..
-            } => {
-                seen.len() * 16
-                    + pairs(marks)
-                    + copies.len() * 32
-                    + pairs(fields)
-                    + head.as_ref().map_or(0, |h| h.len() * 16)
+            Body::Text { ins, text, .. } => {
+                ins.seen.len() * 16 + pairs(&ins.marks) + ins.copies.len() * 32 + text.len()
+            }
+            Body::Embed { ins, parts, .. } => {
+                ins.seen.len() * 16
+                    + pairs(&ins.marks)
+                    + ins.copies.len() * 32
+                    + pairs(&parts.fields)
+                    + parts.head.as_ref().map_or(0, |h| h.len() * 16)
             }
             Body::Delete { targets, repeats } => targets.len() * 24 + repeats.len() * 16,
-            Body::Mark {
-                value: v,
-                vv,
-                direct,
-                ..
-            } => value(v) + vv.len() * 16 + direct.len() * 24,
+            Body::Mark(m) => value(&m.value) + m.vv.len() * 16 + m.direct.len() * 24,
             Body::Field { write, .. } | Body::MapSet { write, .. } => {
                 write.value().map_or(0, value)
                     + match write {
@@ -399,23 +457,18 @@ impl Op {
                     }
             }
             Body::Undo { targets } => targets.len() * 24,
-            Body::Move {
-                heads,
-                prefix,
-                links,
-                releases,
-                causes,
-                ..
-            } => {
-                heads.len() * 24
-                    + prefix.len() * 16
-                    + links.len() * 4
-                    + releases.len() * 16
-                    + causes.iter().map(|c| c.len() * 16 + 16).sum::<usize>()
+            Body::Move(m) => {
+                m.heads.len() * 24
+                    + m.prefix.len() * 16
+                    + m.links.len() * 4
+                    + m.releases.len() * 16
+                    + m.causes.iter().map(|c| c.len() * 16 + 16).sum::<usize>()
             }
             Body::KeyBack { .. } => 0,
         };
-        std::mem::size_of::<Op>() + 160 + held
+        // (200: what an operation took in 0.2.0, before operations were made compact. The weight
+        // decides what may wait, so it stays what it was: the same operations wait.)
+        OP_WEIGHT + 160 + held
     }
 
     /// The same operation without its first `skip` elements (a text an
@@ -429,9 +482,7 @@ impl Op {
             Body::Text {
                 right,
                 rv,
-                seen,
-                marks,
-                copies,
+                ins: parts,
                 text,
                 ..
             } => {
@@ -439,10 +490,19 @@ impl Op {
                     .char_indices()
                     .nth(skip as usize)
                     .map_or(text.len(), |(i, _)| i);
-                let copies: Copies = if copies.is_empty() {
-                    copies.clone()
+                let ins = if parts.copies.is_empty() {
+                    parts.clone()
                 } else {
-                    copies_within(copies, skip, self.len).into()
+                    let copies: Copies = copies_within(&parts.copies, skip, self.len).into();
+                    ins(
+                        parts.seen.clone(),
+                        parts.marks.clone(),
+                        if copies.is_empty() {
+                            no_copies()
+                        } else {
+                            copies
+                        },
+                    )
                 };
                 Op {
                     id: Id::new(self.id.peer, self.id.counter + skip),
@@ -452,14 +512,8 @@ impl Op {
                         left: Some(Id::new(self.id.peer, self.id.counter + skip - 1)),
                         right: *right,
                         rv: *rv,
-                        seen: seen.clone(),
-                        marks: marks.clone(),
-                        copies: if copies.is_empty() {
-                            no_copies()
-                        } else {
-                            copies
-                        },
-                        text: text[at..].to_string(),
+                        ins,
+                        text: text[at..].into(),
                     },
                 }
             }
@@ -476,14 +530,14 @@ impl Op {
                 left,
                 right,
                 rv,
-                copies,
+                ins,
                 ..
             }
             | Body::Embed {
                 left,
                 right,
                 rv,
-                copies,
+                ins,
                 ..
             } => {
                 for id in [left, right, rv].into_iter().flatten() {
@@ -491,12 +545,14 @@ impl Op {
                         return false;
                     }
                 }
-                for r in copies.iter() {
+                for r in ins.copies.iter() {
                     if !f(Id::new(r.of.peer, r.of.counter + r.len - 1)) {
                         return false;
                     }
                 }
-                if let Body::Embed { head: Some(p), .. } = &self.body {
+                if let Body::Embed { parts, .. } = &self.body
+                    && let Some(p) = &parts.head
+                {
                     for id in p.iter() {
                         if !f(*id) {
                             return false;
@@ -505,14 +561,15 @@ impl Op {
                 }
             }
             Body::Delete { targets, .. } => {
-                for r in targets {
+                for r in targets.iter() {
                     if !f(Id::new(r.start.peer, r.end() - 1)) {
                         return false;
                     }
                 }
             }
-            Body::Mark { vv, direct, .. } => {
-                for r in direct {
+            Body::Mark(m) => {
+                let (vv, direct) = (&m.vv, &m.direct);
+                for r in direct.iter() {
                     if !f(Id::new(r.start.peer, r.end() - 1)) {
                         return false;
                     }
@@ -528,16 +585,9 @@ impl Op {
                     return false;
                 }
             }
-            Body::Move {
-                heads,
-                prefix,
-                gap,
-                left,
-                right,
-                ..
-            } => {
-                let named = heads.iter().chain(prefix.iter());
-                for id in named.chain([gap, left, right].into_iter().flatten()) {
+            Body::Move(m) => {
+                let named = m.heads.iter().chain(m.prefix.iter());
+                for id in named.chain([&m.gap, &m.left, &m.right].into_iter().flatten()) {
                     if !f(*id) {
                         return false;
                     }

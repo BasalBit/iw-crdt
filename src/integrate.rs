@@ -13,7 +13,8 @@ use crate::doc::{Doc, MarkOp};
 use crate::error::{Error, LimitKind};
 use crate::id::{Id, IdRange, MAX_ID};
 use crate::op::{
-    Body, Copies, Op, Pairs, UndoTarget, Vv, no_pairs, no_str, no_vv, normalize_ranges, vv_get,
+    Body, Copies, EmbedParts, Ins, MoveOp, Op, Pairs, SetMark, UndoTarget, Vv, no_pairs, no_str,
+    no_vv, normalize_ranges, vv_get,
 };
 use crate::registers::{RegEntry, RegKey};
 use crate::rope::{M, Piece};
@@ -69,12 +70,11 @@ fn goes_on(op: &Op, right: Option<Id>, rv: Option<Id>, seen: &Vv, marks: &Pairs)
         Body::Text {
             right: r0,
             rv: rv0,
-            seen: s0,
-            marks: m0,
-            copies,
+            ins,
             ..
         } => {
-            copies.is_empty()
+            let (s0, m0) = (&ins.seen, &ins.marks);
+            ins.copies.is_empty()
                 && *r0 == right
                 && *rv0 == rv
                 && (Arc::ptr_eq(s0, seen) || **s0 == **seen)
@@ -387,7 +387,11 @@ impl Doc {
                 let op = self.log.get_mut(last);
                 op.len += n;
                 if let Body::Text { text, .. } = &mut op.body {
-                    text.push_str(t);
+                    // (One allocation the size of the text: the log keeps no room to spare.)
+                    let mut s = std::mem::take(text).into_string();
+                    s.reserve_exact(t.len());
+                    s.push_str(t);
+                    *text = s.into_boxed_str();
                 }
                 self.made(Made::Extended {
                     rec: last,
@@ -417,35 +421,31 @@ impl Doc {
         }
         if !extended {
             let lamport = self.next_lamport(n);
+            let ins = self.shared_ins(crate::op::ins(seen, explicit_pairs, copies));
             let body = match content {
                 NewContent::Text(t) => Body::Text {
                     left,
                     right,
                     rv,
-                    seen,
-                    marks: explicit_pairs,
-                    copies,
-                    text: t.to_string(),
+                    ins,
+                    text: t.into(),
                 },
                 NewContent::Embed(fields) => Body::Embed {
                     left,
                     right,
                     rv,
-                    seen,
-                    marks: explicit_pairs,
-                    copies,
-                    fields,
-                    head: None,
+                    ins,
+                    parts: Box::new(EmbedParts { fields, head: None }),
                 },
                 NewContent::Head(fields) => Body::Embed {
                     left,
                     right,
                     rv,
-                    seen,
-                    marks: explicit_pairs,
-                    copies,
-                    fields,
-                    head: prefix.clone(),
+                    ins,
+                    parts: Box::new(EmbedParts {
+                        fields,
+                        head: prefix.clone(),
+                    }),
                 },
             };
             let op = Op {
@@ -522,6 +522,18 @@ impl Doc {
     }
 
     /// Whether the run of typing `op` takes `bytes` more.
+    /// The parts of this peer's last insertion when they are `made`'s (a run of insertions
+    /// holds one allocation of them), else `made`.
+    fn shared_ins(&self, made: Ins) -> Ins {
+        if let Some(last) = self.log.last_of(self.me)
+            && let Body::Text { ins, .. } | Body::Embed { ins, .. } = &self.log.get(last).body
+            && (Arc::ptr_eq(ins, &made) || **ins == *made)
+        {
+            return ins.clone();
+        }
+        made
+    }
+
     fn run_takes(&self, op: &Op, bytes: usize) -> bool {
         match &op.body {
             Body::Text { text, .. } => {
@@ -603,7 +615,7 @@ impl Doc {
             lamport,
             len: 1,
             body: Body::Delete {
-                targets,
+                targets: targets.into(),
                 repeats: crate::op::no_prefix(),
             },
         };
@@ -681,7 +693,7 @@ impl Doc {
             id: Id::new(self.peer, counter),
             lamport,
             len: 1,
-            body: Body::Mark {
+            body: Body::Mark(Box::new(SetMark {
                 key: self.key(key),
                 value,
                 rule: self.opts.marks.expand_of(key),
@@ -691,8 +703,8 @@ impl Doc {
                     s => Arc::from(s),
                 },
                 vv,
-                direct,
-            },
+                direct: direct.into(),
+            })),
         };
         self.integrate(op, true);
         self.undo_record_ops(counter, 1);
@@ -717,7 +729,7 @@ impl Doc {
             let write = if yielding {
                 crate::op::Write::Yielding {
                     value,
-                    seen: self.local_vv(),
+                    seen: Box::new(self.local_vv()),
                 }
             } else {
                 crate::op::Write::Choice(value)
@@ -872,7 +884,7 @@ impl Doc {
             id,
             lamport,
             len: k,
-            body: Body::Move {
+            body: Body::Move(Box::new(MoveOp {
                 order: crate::op::head_order(heads),
                 heads: heads.into(),
                 prefix,
@@ -882,7 +894,7 @@ impl Doc {
                 links: links.into(),
                 releases: releases.into(),
                 causes: causes.into(),
-            },
+            })),
         };
         self.integrate(op, true);
         for (i, (key, (old, old_at, stood, first, open))) in
@@ -953,7 +965,7 @@ impl Doc {
             2 => self.integrate_insert(rec, 0),
             3 | 17 => {
                 let targets = match &self.log.get(rec).body {
-                    Body::Delete { targets, .. } => targets.clone(),
+                    Body::Delete { targets, .. } => targets.to_vec(),
                     _ => Vec::new(),
                 };
                 self.note_deletion(&targets, true);
@@ -1166,15 +1178,14 @@ impl Doc {
                 left,
                 right,
                 rv,
-                seen,
-                marks,
-                copies,
+                ins,
                 text,
             } = &op.body
             else {
                 return false;
             };
-            copies.is_empty()
+            let (seen, marks) = (&ins.seen, &ins.marks);
+            ins.copies.is_empty()
                 && last.end() == op.id.counter
                 && *left == Some(Id::new(op.id.peer, op.id.counter - 1))
                 && last.lamport + last.len <= op.lamport
@@ -1189,7 +1200,10 @@ impl Doc {
                 if let (Body::Text { text, .. }, Body::Text { text: t, .. }) =
                     (&mut last.body, &op.body)
                 {
-                    text.push_str(t);
+                    let mut s = std::mem::take(text).into_string();
+                    s.reserve_exact(t.len());
+                    s.push_str(t);
+                    *text = s.into_boxed_str();
                 }
                 (r, skip)
             }
@@ -1359,11 +1373,10 @@ impl Doc {
                 left,
                 right,
                 rv,
-                seen,
-                marks,
+                ins,
                 text,
-                ..
             } => {
+                let (seen, marks) = (&ins.seen, &ins.marks);
                 let at = match skip {
                     0 => 0,
                     k => text
@@ -1388,15 +1401,14 @@ impl Doc {
                 left,
                 right,
                 rv,
-                seen,
-                marks,
+                ins,
                 ..
             } => (
                 *left,
                 *right,
                 *rv,
-                seen.clone(),
-                marks.clone(),
+                ins.seen.clone(),
+                ins.marks.clone(),
                 true,
                 0,
                 1,
@@ -1407,9 +1419,8 @@ impl Doc {
         // A head whose positions all exist and are few enough; else a plain embed (FORMAT.md,
         // version 3: the same on every replica).
         let head = match &op.body {
-            Body::Embed {
-                head: Some(prefix), ..
-            } => {
+            Body::Embed { parts, .. } if parts.head.is_some() => {
+                let prefix = parts.head.as_ref().map_or(&[][..], |p| &p[..]);
                 prefix.len() < crate::sections::MAX_KEY
                     && prefix.iter().all(|x| {
                         self.known_peer(x.peer)
@@ -1582,12 +1593,10 @@ impl Doc {
     /// no head, positions that do not exist, keys past the depth, origins without effect).
     fn integrate_move(&mut self, rec: u32) {
         let op = self.log.get(rec);
-        let Body::Move {
-            heads, prefix, gap, ..
-        } = &op.body
-        else {
+        let Body::Move(m) = &op.body else {
             return;
         };
+        let (heads, prefix, gap) = (&m.heads, &m.prefix, &m.gap);
         let is_pos = |d: &Doc, x: &Id| {
             d.known_peer(x.peer)
                 .is_some_and(|q| d.sections.positions.contains_key(&(q, x.counter)))
@@ -1716,13 +1725,7 @@ impl Doc {
     fn integrate_mark(&mut self, rec: u32, local: bool) {
         let op = self.log.get(rec);
         let (key, rule, reach, direct) = match &op.body {
-            Body::Mark {
-                key,
-                rule,
-                reach,
-                direct,
-                ..
-            } => (key.clone(), *rule, *reach, direct.clone()),
+            Body::Mark(m) => (m.key.clone(), m.rule, m.reach, m.direct.clone()),
             _ => return,
         };
         let id = op.id;
@@ -1993,8 +1996,8 @@ impl Doc {
         let mo = &self.marks[m as usize];
         let op = self.log.get(r);
         let (left, rv, seen) = match &op.body {
-            Body::Text { left, rv, seen, .. } | Body::Embed { left, rv, seen, .. } => {
-                (*left, *rv, seen)
+            Body::Text { left, rv, ins, .. } | Body::Embed { left, rv, ins, .. } => {
+                (*left, *rv, &ins.seen)
             }
             _ => return None,
         };
@@ -2273,7 +2276,9 @@ impl Doc {
             id: Id::new(self.peer, counter),
             lamport,
             len: 1,
-            body: Body::Undo { targets },
+            body: Body::Undo {
+                targets: targets.into(),
+            },
         };
         self.integrate(op, true);
     }
@@ -2288,9 +2293,10 @@ impl Doc {
             let rec = self
                 .known_peer(me.peer)
                 .and_then(|p| self.log.find(p, me.counter));
-            let Some(Body::Mark { direct, .. }) = rec.map(|r| &self.log.get(r).body) else {
+            let Some(Body::Mark(m)) = rec.map(|r| &self.log.get(r).body) else {
                 return Err("a mark operation that is not in the log".into());
             };
+            let direct = &m.direct;
             let in_past = |id: Id| {
                 if id.peer == me.peer {
                     id.counter < me.counter
@@ -2302,8 +2308,8 @@ impl Doc {
             for i in 0..self.log.len() {
                 let op = self.log.get(i);
                 let (left, rv, seen) = match &op.body {
-                    Body::Text { left, rv, seen, .. } | Body::Embed { left, rv, seen, .. } => {
-                        (*left, *rv, seen)
+                    Body::Text { left, rv, ins, .. } | Body::Embed { left, rv, ins, .. } => {
+                        (*left, *rv, &ins.seen)
                     }
                     _ => continue,
                 };

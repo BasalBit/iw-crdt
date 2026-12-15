@@ -656,19 +656,12 @@ impl Doc {
     pub(crate) fn mark_body(&self, mo: &MarkOp) -> MarkBody<'_> {
         static NO_VALUE: Value = Value::Null;
         match &self.log.get(mo.rec).body {
-            Body::Mark {
-                key,
-                value,
-                stops,
-                vv,
-                direct,
-                ..
-            } => MarkBody {
-                key,
-                value,
-                stops,
-                vv,
-                direct,
+            Body::Mark(m) => MarkBody {
+                key: &m.key,
+                value: &m.value,
+                stops: &m.stops,
+                vv: &m.vv,
+                direct: &m.direct,
             },
             // (It is one: `rec` is where `integrate_mark` found it.)
             _ => MarkBody {
@@ -1110,7 +1103,7 @@ impl Doc {
     pub(crate) fn initial_fields(&self, p: u32, c: u64) -> Option<&Pairs> {
         let rec = self.log.find(p, c)?;
         match &self.log.get(rec).body {
-            Body::Embed { fields, .. } => Some(fields),
+            Body::Embed { parts, .. } => Some(&parts.fields),
             _ => None,
         }
     }

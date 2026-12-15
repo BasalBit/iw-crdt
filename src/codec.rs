@@ -15,8 +15,8 @@ use std::sync::Arc;
 use crate::error::{DecodeError, Error, LimitKind, Limits};
 use crate::id::{DocId, Id, IdRange, MAX_ID, PeerId};
 use crate::op::{
-    Body, Copies, CopyRun, Op, Pairs, Prefix, UndoTarget, Vv, Write, copies_within, known_ranges,
-    no_copies, no_pairs, no_str, no_vv,
+    Body, Copies, CopyRun, EmbedParts, Ins, MoveOp, Op, Pairs, Prefix, SetMark, UndoTarget, Vv,
+    Write, copies_within, ins, ins_like, known_ranges, no_copies, no_pairs, no_str, no_vv,
 };
 use crate::value::{Expand, Reach, Value};
 
@@ -345,12 +345,12 @@ impl<'a> Encoder<'a> {
         let peer = self.peer(op.id.peer);
         // An insertion with copies (of the part written) is written with tags of its own.
         let copies: Vec<CopyRun> = match &op.body {
-            Body::Text { copies, .. } | Body::Embed { copies, .. } if !copies.is_empty() => {
-                copies_within(copies, skip, op.len)
+            Body::Text { ins, .. } | Body::Embed { ins, .. } if !ins.copies.is_empty() => {
+                copies_within(&ins.copies, skip, op.len)
             }
             _ => Vec::new(),
         };
-        let head = matches!(op.body, Body::Embed { head: Some(_), .. });
+        let head = matches!(&op.body, Body::Embed { parts, .. } if parts.head.is_some());
         let tag = match (op.tag(), copies.is_empty()) {
             (1, false) => 10,
             (2, false) => 11,
@@ -367,13 +367,12 @@ impl<'a> Encoder<'a> {
                 left,
                 right,
                 rv,
-                seen,
-                marks,
+                ins,
                 text,
-                ..
             } => {
+                let (seen, marks) = (&ins.seen, &ins.marks);
                 let (left, text) = if skip == 0 {
-                    (*left, text.as_str())
+                    (*left, &text[..])
                 } else {
                     let at = text
                         .char_indices()
@@ -400,12 +399,11 @@ impl<'a> Encoder<'a> {
                 left,
                 right,
                 rv,
-                seen,
-                marks,
-                fields,
-                head,
-                ..
+                ins,
+                parts,
             } => {
+                let (seen, marks, fields, head) =
+                    (&ins.seen, &ins.marks, &parts.fields, &parts.head);
                 self.id_ref(*left);
                 self.id_ref(*right);
                 self.id_ref(*rv);
@@ -422,17 +420,18 @@ impl<'a> Encoder<'a> {
                     }
                 }
             }
-            Body::Move {
-                heads,
-                prefix,
-                gap,
-                left,
-                right,
-                links,
-                releases,
-                causes,
-                ..
-            } => {
+            Body::Move(m) => {
+                let MoveOp {
+                    heads,
+                    prefix,
+                    gap,
+                    left,
+                    right,
+                    links,
+                    releases,
+                    causes,
+                    ..
+                } = &**m;
                 self.body.varint(heads.len() as u64);
                 for h in heads.iter() {
                     self.id_ref(Some(*h));
@@ -479,15 +478,16 @@ impl<'a> Encoder<'a> {
                     }
                 }
             }
-            Body::Mark {
-                key,
-                value,
-                rule,
-                reach,
-                stops,
-                vv,
-                direct,
-            } => {
+            Body::Mark(m) => {
+                let SetMark {
+                    key,
+                    value,
+                    rule,
+                    reach,
+                    stops,
+                    vv,
+                    direct,
+                } = &**m;
                 let k = self.string(key);
                 self.body.varint(k);
                 self.value(value);
@@ -516,7 +516,7 @@ impl<'a> Encoder<'a> {
             }
             Body::Undo { targets } => {
                 self.body.varint(targets.len() as u64);
-                for t in targets {
+                for t in targets.iter() {
                     self.body.varint(t.counter);
                     self.body.varint(t.len);
                     self.body.varint(t.count);
@@ -820,8 +820,10 @@ pub(crate) fn decode(bytes: &[u8], limits: &Limits) -> Result<Decoded, Error> {
     let t = Tables { strings, peers };
     let n = r.count(4)?;
     let mut ops = Vec::with_capacity(n);
+    // (Consecutive insertions with the same parts share one allocation of them.)
+    let mut last_ins: Option<Ins> = None;
     for _ in 0..n {
-        ops.push(read_op(&mut r, &t, limits, version)?);
+        ops.push(read_op(&mut r, &t, limits, version, &mut last_ins)?);
     }
     if !r.is_empty() {
         return Err(r.fail("bytes after the operations"));
@@ -873,7 +875,13 @@ fn read_copies(
     Ok(v.into())
 }
 
-fn read_op(r: &mut Reader<'_>, t: &Tables, limits: &Limits, version: u64) -> Result<Op, Error> {
+fn read_op(
+    r: &mut Reader<'_>,
+    t: &Tables,
+    limits: &Limits,
+    version: u64,
+    last_ins: &mut Option<Ins>,
+) -> Result<Op, Error> {
     let tag = r.u8()?;
     let peer = read_peer(r, t)?;
     let counter = r.varint()?;
@@ -932,10 +940,8 @@ fn read_op(r: &mut Reader<'_>, t: &Tables, limits: &Limits, version: u64) -> Res
                         left,
                         right,
                         rv,
-                        seen,
-                        marks,
-                        copies,
-                        text: s.to_string(),
+                        ins: ins_like(last_ins, ins(seen, marks, copies)),
+                        text: s.into(),
                     },
                     len,
                 )
@@ -956,11 +962,8 @@ fn read_op(r: &mut Reader<'_>, t: &Tables, limits: &Limits, version: u64) -> Res
                         left,
                         right,
                         rv,
-                        seen,
-                        marks,
-                        copies,
-                        fields,
-                        head,
+                        ins: ins_like(last_ins, ins(seen, marks, copies)),
+                        parts: Box::new(EmbedParts { fields, head }),
                     },
                     1,
                 )
@@ -1043,7 +1046,7 @@ fn read_op(r: &mut Reader<'_>, t: &Tables, limits: &Limits, version: u64) -> Res
                 )
             };
             (
-                Body::Move {
+                Body::Move(Box::new(MoveOp {
                     order: crate::op::head_order(&heads),
                     heads: heads.into(),
                     prefix: prefix.into(),
@@ -1053,7 +1056,7 @@ fn read_op(r: &mut Reader<'_>, t: &Tables, limits: &Limits, version: u64) -> Res
                     links,
                     releases,
                     causes,
-                },
+                })),
                 k as u64,
             )
         }
@@ -1070,7 +1073,7 @@ fn read_op(r: &mut Reader<'_>, t: &Tables, limits: &Limits, version: u64) -> Res
         }
         3 => (
             Body::Delete {
-                targets: read_ranges(r, t)?,
+                targets: read_ranges(r, t)?.into(),
                 repeats: crate::op::no_prefix(),
             },
             1,
@@ -1094,7 +1097,7 @@ fn read_op(r: &mut Reader<'_>, t: &Tables, limits: &Limits, version: u64) -> Res
             }
             (
                 Body::Delete {
-                    targets,
+                    targets: targets.into(),
                     repeats: repeats.into(),
                 },
                 1,
@@ -1123,15 +1126,15 @@ fn read_op(r: &mut Reader<'_>, t: &Tables, limits: &Limits, version: u64) -> Res
             // What it names beyond its own version has no effect.
             let direct = known_ranges(read_ranges(r, t)?, &vv, peer, counter);
             (
-                Body::Mark {
+                Body::Mark(Box::new(SetMark {
                     key,
                     value,
                     rule,
                     reach,
                     stops,
                     vv,
-                    direct,
-                },
+                    direct: direct.into(),
+                })),
                 1,
             )
         }
@@ -1150,7 +1153,10 @@ fn read_op(r: &mut Reader<'_>, t: &Tables, limits: &Limits, version: u64) -> Res
                 Body::Field {
                     target,
                     key,
-                    write: Write::Yielding { value, seen },
+                    write: Write::Yielding {
+                        value,
+                        seen: Box::new(seen),
+                    },
                 },
                 1,
             )
@@ -1180,7 +1186,12 @@ fn read_op(r: &mut Reader<'_>, t: &Tables, limits: &Limits, version: u64) -> Res
                     count,
                 });
             }
-            (Body::Undo { targets }, 1)
+            (
+                Body::Undo {
+                    targets: targets.into(),
+                },
+                1,
+            )
         }
         _ => return Err(r.fail("an unknown operation")),
     };

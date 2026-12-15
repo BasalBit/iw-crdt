@@ -26,7 +26,7 @@ pub(crate) struct OpLog {
 
 /// Whether operation `op` inserts an embed that is no head of a section.
 fn is_plain_embed(op: &Op) -> bool {
-    matches!(op.body, crate::op::Body::Embed { head: None, .. })
+    matches!(&op.body, crate::op::Body::Embed { parts, .. } if parts.head.is_none())
 }
 
 impl OpLog {

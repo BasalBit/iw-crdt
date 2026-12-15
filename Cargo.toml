@@ -19,3 +19,8 @@ homepage = "https://github.com/BasalBit/iw-crdt"
 # No dependency. How it works is DESIGN.md beside this file; the wire format is FORMAT.md.
 
 [dependencies]
+
+[dev-dependencies]
+# 0.2.0 as crates.io has it, for `tests/same_bytes.rs`: every input read and written by this
+# version and by 0.2.0 gives the same bytes (operations are held otherwise in memory since 0.2.1).
+iw-crdt-020 = { package = "iw-crdt", version = "=0.2.0" }

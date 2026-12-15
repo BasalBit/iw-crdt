@@ -165,6 +165,7 @@ impl Doc {
         d.changes.clear();
         r?;
         d.deps.compact();
+        d.settle_registers();
         Ok(d)
     }
 
@@ -263,9 +264,7 @@ impl Doc {
             left,
             right,
             rv,
-            seen,
-            marks,
-            copies,
+            ins,
             text,
         } = &op.body
         else {
@@ -275,21 +274,21 @@ impl Doc {
             };
         };
         // From counter `c` on.
-        let (mut c, mut rest) = (counter, text.as_str());
+        let (seen, marks, copies) = (&ins.seen, &ins.marks, &ins.copies);
+        let (mut c, mut rest) = (counter, &text[..]);
         for r in self.log.range(p, counter, end) {
             let old = self.log.get(r);
             let Body::Text {
                 left: l0,
                 right: r0,
                 rv: rv0,
-                seen: s0,
-                marks: m0,
-                copies: c0,
+                ins: i0,
                 text: t0,
             } = &old.body
             else {
                 return conflict();
             };
+            let (s0, m0, c0) = (&i0.seen, &i0.marks, &i0.copies);
             let before = Some(Id::new(peer, c.saturating_sub(1)));
             let was = if c == old.id.counter { *l0 } else { before };
             let is = if c == counter { *left } else { before };
@@ -802,24 +801,22 @@ fn agree(y: &Op, x: &Op, k: &mut u64, b: &mut usize) -> bool {
             left: l0,
             right: r0,
             rv: rv0,
-            seen: s0,
-            marks: m0,
-            copies: c0,
+            ins: i0,
             text: t0,
         },
         Body::Text {
             left,
             right,
             rv,
-            seen,
-            marks,
-            copies,
+            ins,
             text,
         },
     ) = (&y.body, &x.body)
     else {
         return y == x;
     };
+    let (s0, m0, c0) = (&i0.seen, &i0.marks, &i0.copies);
+    let (seen, marks, copies) = (&ins.seen, &ins.marks, &ins.copies);
     let skip = x.id.counter - y.id.counter;
     let was = if skip == 0 {
         *l0

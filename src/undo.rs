@@ -868,7 +868,7 @@ impl Doc {
             lamport,
             len: 1,
             body: Body::Delete {
-                targets,
+                targets: targets.into(),
                 repeats: repeats.to_vec().into(),
             },
         };
@@ -931,7 +931,7 @@ impl Doc {
                             }
                         }
                     }
-                    Body::Mark { .. } => {
+                    Body::Mark(_) => {
                         let Some(&mi) = self.mark_of.get(&(me, op.id.counter)) else {
                             continue;
                         };

@@ -885,7 +885,9 @@ impl Doc {
     /// The `Head` operation of head `h`: its positions.
     fn initial_prefix(&self, h: HeadRef) -> KeyPrefix {
         match self.log.find(h.0, h.1).map(|r| &self.log.get(r).body) {
-            Some(Body::Embed { head: Some(p), .. }) => KeyPrefix::of(p.clone()),
+            Some(Body::Embed { parts, .. }) if parts.head.is_some() => {
+                KeyPrefix::of(parts.head.clone().unwrap_or_default())
+            }
             _ => KeyPrefix::none(),
         }
     }
@@ -896,7 +898,8 @@ impl Doc {
         let rec = self.log.find(q, c.counter)?;
         let op = self.log.get(rec);
         match &op.body {
-            Body::Move { prefix, links, .. } => {
+            Body::Move(m) => {
+                let (prefix, links) = (&m.prefix, &m.links);
                 // FORMAT 4: a linked head's choice takes the position of the head it is linked
                 // to (and so on back to the first head of the run that is not linked): its key
                 // is the one it shows while it follows, as long as that head shows this move's
@@ -936,11 +939,8 @@ impl Doc {
         };
         match &self.log.get(rec).body {
             Body::Embed {
-                right,
-                rv,
-                head: Some(_),
-                ..
-            } => {
+                right, rv, parts, ..
+            } if parts.head.is_some() => {
                 right.is_some_and(|r| self.locate_id(r).is_some_and(|at| !self.piece(at).head()))
                     || rv.is_some_and(|r| self.locate_id(r).is_some_and(|at| !self.piece(at).embed))
             }
@@ -955,9 +955,9 @@ impl Doc {
         match &self.log.get(rec).body {
             Body::Embed {
                 left: Some(l),
-                head: Some(_),
+                parts,
                 ..
-            } => {
+            } if parts.head.is_some() => {
                 let at = self.locate_id(*l)?;
                 self.section_of_piece(at)
             }
@@ -1713,10 +1713,10 @@ impl Doc {
     pub(crate) fn place_positions(&mut self, gap: Gap, rec: u32) -> bool {
         let op = self.log.get(rec);
         let (id, k) = (op.id, op.len);
-        let Body::Move { left, right, .. } = &op.body else {
+        let Body::Move(m) = &op.body else {
             return false;
         };
-        let (left, right) = (*left, *right);
+        let (left, right) = (m.left, m.right);
         let at_left = |d: &Doc, o: Option<Id>| o.and_then(|o| d.pos_label(gap, o)).unwrap_or(0);
         let at_right =
             |d: &Doc, o: Option<Id>| o.and_then(|o| d.pos_label(gap, o)).unwrap_or(u64::MAX);
@@ -2124,13 +2124,8 @@ impl Doc {
         recs.sort_unstable();
         for r in recs {
             let op = self.log.get(r);
-            if let Body::Move {
-                heads: hs,
-                links: ls,
-                releases,
-                ..
-            } = &op.body
-            {
+            if let Body::Move(m) = &op.body {
+                let (hs, ls, releases) = (&m.heads, &m.links, &m.releases);
                 for &i in ls.iter() {
                     let hh = hs[i as usize];
                     if let Some(q) = self.known_peer(hh.peer) {
@@ -2173,13 +2168,8 @@ impl Doc {
         self.check_walk_forest()?;
         let mut by_cause: HashMap<Id, HashMap<HeadRef, u32>> = HashMap::new();
         for r in self.sections.moved.iter().copied() {
-            if let Body::Move {
-                heads: hs,
-                links: ls,
-                causes,
-                ..
-            } = &self.log.get(r).body
-            {
+            if let Body::Move(m) = &self.log.get(r).body {
+                let (hs, ls, causes) = (&m.heads, &m.links, &m.causes);
                 for (j, &i) in ls.iter().enumerate() {
                     let hh = hs[i as usize];
                     if let (Some(q), Some(cs)) = (self.known_peer(hh.peer), causes.get(j)) {
@@ -2232,9 +2222,10 @@ impl Doc {
                 let q = self.known_peer(c.peer)?;
                 let rec = self.log.find(q, c.counter)?;
                 let op = self.log.get(rec);
-                let Body::Move { heads: hs, .. } = &op.body else {
+                let Body::Move(m) = &op.body else {
                     continue;
                 };
+                let hs = &m.heads;
                 let i = (c.counter - op.id.counter) as usize;
                 let p = hs[i - 1];
                 let pred = (self.known_peer(p.peer)?, p.counter);
@@ -2330,13 +2321,10 @@ impl Doc {
         for rec in moves {
             let op = self.log.get(rec);
             let (id, k) = (op.id, op.len);
-            let Body::Move {
-                gap, left, right, ..
-            } = &op.body
-            else {
+            let Body::Move(m) = &op.body else {
                 return Err("an operation that is no move has positions".into());
             };
-            let (left, right) = (*left, *right);
+            let (gap, left, right) = (&m.gap, m.left, m.right);
             let g = self
                 .gap_of(*gap)
                 .ok_or("a move with positions names a gap that is no head")?;
@@ -2481,9 +2469,9 @@ impl Doc {
         }
         let op = self.log.get(rec);
         match &op.body {
-            Body::Move { heads, .. } => {
+            Body::Move(m) => {
                 let i = (c.counter - op.id.counter) as usize;
-                (i < heads.len()).then_some((rec, i))
+                (i < m.heads.len()).then_some((rec, i))
             }
             _ => None,
         }
@@ -2492,23 +2480,15 @@ impl Doc {
     /// Notes the links and the releases of move `rec`, which has effect.
     pub(crate) fn note_links(&mut self, rec: u32) {
         let op = self.log.get(rec);
-        let Body::Move {
-            heads,
-            links,
-            releases,
-            ..
-        } = &op.body
-        else {
+        let Body::Move(m) = &op.body else {
             return;
         };
+        let (heads, links, releases) = (&m.heads, &m.links, &m.releases);
         if links.is_empty() && releases.is_empty() {
             return;
         }
         let (peer, first) = (op.id.peer, op.id.counter);
-        let causes = match &op.body {
-            Body::Move { causes, .. } => causes.clone(),
-            _ => Default::default(),
-        };
+        let causes = m.causes.clone();
         let (heads, links, releases) = (heads.clone(), links.clone(), releases.clone());
         for (j, &i) in links.iter().enumerate() {
             let h = heads[i as usize];
@@ -2559,9 +2539,10 @@ impl Doc {
     /// no choice of a move).
     pub(crate) fn choice_head(&self, c: Id) -> Option<HeadRef> {
         let (rec, i) = self.choice_move(c)?;
-        let Body::Move { heads, .. } = &self.log.get(rec).body else {
+        let Body::Move(m) = &self.log.get(rec).body else {
             return None;
         };
+        let heads = &m.heads;
         let h = heads.get(i)?;
         Some((self.known_peer(h.peer)?, h.counter))
     }
@@ -2704,9 +2685,10 @@ impl Doc {
         let Some((rec, i)) = self.choice_move(c) else {
             return false;
         };
-        let Body::Move { links, causes, .. } = &self.log.get(rec).body else {
+        let Body::Move(m) = &self.log.get(rec).body else {
             return false;
         };
+        let (links, causes) = (&m.links, &m.causes);
         let Ok(j) = links.binary_search(&(i as u32)) else {
             return false;
         };
@@ -2853,20 +2835,12 @@ impl Doc {
     /// Forgets the links and the releases of move `rec` (a transaction taken back).
     pub(crate) fn unnote_links(&mut self, rec: u32) {
         let op = self.log.get(rec);
-        let Body::Move {
-            heads,
-            links,
-            releases,
-            ..
-        } = &op.body
-        else {
+        let Body::Move(m) = &op.body else {
             return;
         };
+        let (heads, links, releases) = (&m.heads, &m.links, &m.releases);
         let (peer, first) = (op.id.peer, op.id.counter);
-        let causes = match &op.body {
-            Body::Move { causes, .. } => causes.clone(),
-            _ => Default::default(),
-        };
+        let causes = m.causes.clone();
         let (heads, links, releases) = (heads.clone(), links.clone(), releases.clone());
         for (j, &i) in links.iter().enumerate() {
             let h = heads[i as usize];
@@ -2930,14 +2904,10 @@ impl Doc {
         let mut hs: Vec<HeadRef> = Vec::new();
         for &(a, b) in ranges {
             for r in self.log.range(q, a, b) {
-                if let Body::Move {
-                    heads,
-                    links,
-                    releases,
-                    ..
-                } = &self.log.get(r).body
-                    && (!links.is_empty() || !releases.is_empty())
+                if let Body::Move(m) = &self.log.get(r).body
+                    && (!m.links.is_empty() || !m.releases.is_empty())
                 {
+                    let (heads, releases) = (&m.heads, &m.releases);
                     hs.extend(
                         heads
                             .iter()
@@ -3031,9 +3001,10 @@ impl Doc {
                 continue;
             };
             let op = self.log.get(rec);
-            let Body::Move { heads, .. } = &op.body else {
+            let Body::Move(m) = &op.body else {
                 continue;
             };
+            let heads = &m.heads;
             if i == 0 {
                 continue;
             }

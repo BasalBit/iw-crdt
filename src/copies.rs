@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use crate::doc::Doc;
 use crate::error::Error;
 use crate::id::{Id, IdRange};
-use crate::op::{Body, Copies, CopyRun, Pairs, copies_within, no_copies, vv_get};
+use crate::op::{Body, Copies, CopyRun, InsParts, Pairs, copies_within, no_copies, vv_get};
 
 /// A run of elements of another place: its length, and the peer index and the counter of its
 /// first element (in `Doc::copied` the roots, in `Doc::copies` the copies).
@@ -155,7 +155,7 @@ impl Doc {
     /// copy, and turns off those whose root's insertion is off.
     pub(crate) fn note_copies(&mut self, rec: u32, from: u64) {
         let op = self.log.get(rec);
-        let (Body::Text { copies, .. } | Body::Embed { copies, .. }) = &op.body else {
+        let Some(InsParts { copies, .. }) = op.body.ins() else {
             return;
         };
         if copies.is_empty() {
@@ -264,8 +264,8 @@ impl Doc {
             return false;
         };
         match &self.log.get(rec).body {
-            Body::Text { seen, .. } | Body::Embed { seen, .. } => {
-                vv_get(seen, mo.stamp.peer) > mo.stamp.counter
+            Body::Text { ins, .. } | Body::Embed { ins, .. } => {
+                vv_get(&ins.seen, mo.stamp.peer) > mo.stamp.counter
             }
             _ => false,
         }
@@ -470,7 +470,7 @@ impl Doc {
         let mut root: HashMap<Id, Id> = HashMap::new();
         for i in 0..self.log.len() {
             let op = self.log.get(i);
-            let (Body::Text { copies, .. } | Body::Embed { copies, .. }) = &op.body else {
+            let Some(InsParts { copies, .. }) = op.body.ins() else {
                 continue;
             };
             for r in copies.iter() {
@@ -526,20 +526,13 @@ impl Doc {
         let mut want: HashMap<Id, (Pairs, Vec<u32>)> = HashMap::new();
         for i in 0..self.log.len() {
             let op = self.log.get(i);
-            let (marks, copies, seen) = match &op.body {
-                Body::Text {
-                    marks,
-                    copies,
-                    seen,
-                    ..
-                }
-                | Body::Embed {
-                    marks,
-                    copies,
-                    seen,
-                    ..
-                } => (marks, copies, seen),
-                _ => continue,
+            let Some(InsParts {
+                marks,
+                copies,
+                seen,
+            }) = op.body.ins()
+            else {
+                continue;
             };
             for k in 0..op.len {
                 let me = Id::new(op.id.peer, op.id.counter + k);

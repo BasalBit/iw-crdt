@@ -3,7 +3,8 @@
 ## Unreleased (0.2.1)
 
 No change of the format or of the API; the bytes written are the same. Less memory, the same
-costs: a document loaded from a snapshot of 200,000 edits holds 114.4 MiB where 0.2.0 held 130.0.
+costs: a document loaded from a snapshot of 200,000 edits holds 97.5 MiB where 0.2.0 held 130.0
+(114.4 with the first five items below, 97.5 with all of them).
 
 - The rope's leaves grow by eight pieces at a time and give their room back after a split and a
   removal (a leaf's `Vec` doubled to 128 and was never shrunk).
@@ -16,6 +17,14 @@ costs: a document loaded from a snapshot of 200,000 edits holds 114.4 MiB where 
 - The insertions by their neighbours (`deps`) are 16 bytes an entry, in a sorted `Vec` with a
   small ordered set of the newest merged into it, and compacted at the end of a load
   (`check_invariants` holds them against the log).
+- Operations are compact: an operation is 112 bytes in the log, where it was 200. A `PeerId` is
+  held as the number plus one, so an optional id is 16 bytes and not 24; the rare and large
+  operations (a mark, a move) are boxed, an insertion's version, marks and copies are one shared
+  allocation (one for all insertions without them, one for a run of insertions with the same
+  ones), an embed's fields and head are boxed, a text is a boxed `str` with no room to spare, and
+  ranges and undo targets are boxed slices. `tests/same_bytes.rs` holds the bytes written against
+  0.2.0's, on the fuzz corpora and on long sessions.
+- A register's list of writes grows by half and not double, and a load ends with none to spare.
 
 ## 0.2.0, 2026-12-12
 

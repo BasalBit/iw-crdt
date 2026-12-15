@@ -18,8 +18,24 @@ pub const MAX_ID: u64 = (1u64 << 53) - 1;
 /// difference are told apart by [`Doc::digest`](crate::Doc::digest) once their
 /// documents differ (a fork that shows nothing different yet has one digest).
 /// A peer that goes on from a state older than what it had sent is two writers.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
-pub struct PeerId(u64);
+///
+/// Held as the number plus one, so that an `Option<PeerId>` and an `Option<Id>` take no more
+/// room than the id (an operation names many optional ids). Order, equality and hashing are those
+/// of the number.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct PeerId(std::num::NonZeroU64);
+
+impl std::hash::Hash for PeerId {
+    fn hash<H: std::hash::Hasher>(&self, h: &mut H) {
+        self.get().hash(h)
+    }
+}
+
+impl fmt::Debug for PeerId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("PeerId").field(&self.get()).finish()
+    }
+}
 
 impl PeerId {
     /// A peer id; `Error::InvalidPeer` for 2^53 or more.
@@ -27,7 +43,7 @@ impl PeerId {
         if id > MAX_ID {
             Err(Error::InvalidPeer(id))
         } else {
-            Ok(PeerId(id))
+            Ok(PeerId::from_raw(id))
         }
     }
 
@@ -35,22 +51,26 @@ impl PeerId {
     /// time and a process counter; no dependency). Use it when nothing binds
     /// peer ids to writers, so that two processes never share one.
     pub fn random() -> PeerId {
-        PeerId(random_u64() & MAX_ID)
+        PeerId::from_raw(random_u64() & MAX_ID)
     }
 
     /// The number.
     pub fn get(self) -> u64 {
-        self.0
+        self.0.get() - 1
     }
 
+    /// `id` must be at most [`MAX_ID`] (the callers check it, or hold a constant).
     pub(crate) const fn from_raw(id: u64) -> PeerId {
-        PeerId(id)
+        match std::num::NonZeroU64::new(id.wrapping_add(1)) {
+            Some(n) => PeerId(n),
+            None => panic!("a peer id past 2^64 - 2"),
+        }
     }
 }
 
 impl fmt::Display for PeerId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", self.0)
+        write!(f, "{}", self.get())
     }
 }
 
@@ -112,7 +132,7 @@ impl Id {
 
 impl fmt::Display for Id {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}@{}", self.counter, self.peer.0)
+        write!(f, "{}@{}", self.counter, self.peer.get())
     }
 }
 
@@ -189,7 +209,7 @@ impl VersionVector {
         let mut w = Writer::new();
         w.varint(self.0.len() as u64);
         for (p, c) in &self.0 {
-            w.varint(p.0);
+            w.varint(p.get());
             w.varint(*c);
         }
         w.into_bytes()
@@ -213,7 +233,7 @@ impl VersionVector {
             }
             last = Some(p);
             if c > 0 {
-                map.insert(PeerId(p), c);
+                map.insert(PeerId::from_raw(p), c);
             }
         }
         if !r.is_empty() {
