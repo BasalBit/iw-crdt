@@ -273,7 +273,16 @@ fn dumps() {
     };
     let dir = PathBuf::from(dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let marks = [0usize, 50_000, 100_000, 200_000];
+    // (`SAME_BYTES_UPTO` stops the workload sooner: its last stretch is slow, the sections
+    // being read at every edit.)
+    let upto: usize = std::env::var("SAME_BYTES_UPTO")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(200_000);
+    let marks: Vec<usize> = [0usize, 50_000, 100_000, 200_000]
+        .into_iter()
+        .filter(|&n| n <= upto)
+        .collect();
     let name = |n: usize| dir.join(format!("old-{n}.snap"));
     if !marks.iter().all(|&n| name(n).exists()) {
         let (mut a, mut b) = old::new_pair();

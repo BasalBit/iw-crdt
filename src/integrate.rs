@@ -294,7 +294,9 @@ impl Doc {
         let m = self.unit_m();
         let (n, bytes, utf16, embed) = match &content {
             NewContent::Text(t) => {
-                if t.len() > self.opts.limits.max_string_bytes {
+                // (A text's bytes and characters are counted in a `u32`: past 4 GiB only with a
+                // `max_string_bytes` raised that far.)
+                if t.len() > self.opts.limits.max_string_bytes || u32::try_from(t.len()).is_err() {
                     return Err(Error::Limit(LimitKind::StringBytes));
                 }
                 (
