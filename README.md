@@ -5,7 +5,8 @@ document, formatting as marks with an expand rule per key, last-writer-wins fiel
 sections that move as themselves, undo of one's own changes, sync by version vectors and binary
 updates.
 
-No dependency, `#![forbid(unsafe_code)]`, MIT (`LICENSE`). Version 0.2.0, format version 4, released
+No dependency, `#![forbid(unsafe_code)]`, MIT (`LICENSE`). Version 0.2.1 (prepared, not released yet:
+less memory, the same format and API), format version 4; 0.2.0, format version 4, released
 on crates.io on 2026-12-12 (`CHANGELOG.md`, "Status" below); 0.1.0, format version 3, on 2026-12-04.
 
 ## How it compares with Yrs and Loro
@@ -16,13 +17,15 @@ public API as its documentation shows. After every workload every replica of eve
 checked against the text (and formatting) it must hold; the three pass every check. Medians of
 five runs, each measurement in a process of its own, release build, on an otherwise quiet Apple M4
 Pro (14 cores, 24 GB), macOS 27.0.1, rustc 1.97.1, iw-crdt as it is now (`2f51237dfe0f`), on
-2026-12-04. Lower is better in every row.
+2026-12-04. Lower is better in every row. The two rows of memory are 0.2.1's, measured again on
+2026-12-15 (`--only traces,book`; a count of the allocator, the same in every run): 0.2.0 held
+28.36 MB after automerge-paper and 4.54 MB after the book's load (`compare/results/memory-0.2.1.md`).
 
 | | iw-crdt | Yrs | Loro |
 |---|---:|---:|---:|
 | automerge-paper: 259,778 edits, a transaction each | 107 ms | 3.15 s | 123 ms |
 | automerge-paper: the same edits in one transaction | 99.9 ms | 31.57 s | 53.3 ms |
-| automerge-paper: memory held after the edits | 28.36 MB | 2.25 MB | 2.06 MB |
+| automerge-paper: memory held after the edits | 19.99 MB | 2.25 MB | 2.06 MB |
 | automerge-paper: snapshot size | 1.39 MB | 159.9 KB | 229.4 KB |
 | automerge-paper: load the snapshot, to the text | 69.5 ms | 2.61 ms | 0.25 ms |
 | automerge-paper: every update imported into a new replica | 65.4 ms | 2.59 ms | 4.42 ms |
@@ -31,7 +34,7 @@ Pro (14 cores, 24 GB), macOS 27.0.1, rustc 1.97.1, iw-crdt as it is now (`2f5123
 | friendsforever: the same history as one update, into a new replica | 3.51 ms | 0.40 ms | 12.5 ms |
 | friendsforever: the updates sent, their size together | 946.9 KB | 362.1 KB | 2.28 MB |
 | Book of 660,000 words: load the snapshot, to the text | 9.94 ms | 5.58 ms | 5.78 ms |
-| Book: memory held after a load | 4.54 MB | 4.29 MB | 17.16 MB |
+| Book: memory held after a load | 4.45 MB | 4.29 MB | 17.16 MB |
 | Book: a keystroke at its end and its update, p50 | 1.5 µs | 0.5 µs | 0.8 µs |
 | Book: another replica's keystroke taken, p99 | 3.0 µs | 0.7 µs | 7.8 µs |
 | Rich text: 130,081 keystrokes and 8,744 marks, a transaction each | 38.6 ms | 14.85 s | 128 ms |
@@ -55,7 +58,7 @@ automerge-paper 1.6 and 0.8, and Yrs 35), and it takes another replica's keystro
 three to five times Yrs's time (Loro in about twice iw-crdt's). Its updates are about twice the
 size of Yrs's and Loro's for 5,000 offline edits, and 2.6 times Yrs's for friendsforever's
 keystrokes sent one by one (Loro's are 2.4 times iw-crdt's there). After a single-writer trace it
-holds about 2 to 14 times the memory Yrs or Loro holds and writes 1.6 to 9 times their snapshot,
+holds about 1.3 to 10 times the memory Yrs or Loro holds and writes 1.6 to 9 times their snapshot,
 and it is the slowest of the three to load a snapshot and to import a whole single-writer history
 (65 ms for automerge-paper, where Yrs takes 2.6 and Loro 4.4). Yrs writes the smallest snapshots,
 takes another replica's keystroke and a whole history the fastest, and is the slowest at local

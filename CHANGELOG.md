@@ -1,9 +1,13 @@
 # Changelog
 
-## Unreleased (0.2.1)
+## 0.2.1, prepared (not released yet)
 
 No change of the format or of the API; the bytes written are the same. Less memory, the same
-costs: a document loaded from a snapshot of 200,000 edits holds 95.3 MiB where 0.2.0 held 130.0
+costs (`examples/perf.rs`, 0.2.0 and 0.2.1 in turn, twice each, 0.2.0's figures in brackets: a
+load of the book 43.2 and 43.1 ms (43.3, 43.9), a keystroke 0.8 µs at the median and 1.8 at the
+99th percentile (the same), a merge of 3,000 offline operations 4.2 to 4.4 ms (4.3 to 4.7); the
+replay of its 1,254,313 operations 0.5 s (0.4, printed to a tenth)). A document loaded from a
+snapshot of 200,000 edits holds 95.3 MiB where 0.2.0 held 130.0
 (114.4 with the first four items below, 95.3 with all of them).
 
 - The rope's leaves grow by eight pieces at a time and give their room back after a split and a
