@@ -31,6 +31,14 @@ snapshot of 200,000 edits holds 95.3 MiB where 0.2.0 held 130.0
   The undo limits count a group's entries at 0.2.0's sizes, so the same steps are kept. `tests/same_bytes.rs` holds the bytes written against
   0.2.0's, on the fuzz corpora and on long sessions.
 - A register's list of writes grows by half and not double, and a load ends with none to spare.
+- A register keeps the write it was found to show while the undo counts stay as they were (one
+  number the document raises at every change of them; a cache, not state, `check_invariants`
+  holds it against a scan of every write), and the scan, when the newest write does not stand,
+  reads the writes from the newest integrated, passing a write by its stamp before asking whether
+  it stands. A command over every block of a book and its undo, where each block's register
+  holds many writes undone, no longer read every write of every register several times (Inner
+  Word's Release A, C3 follow-up E4: a Heading 2 over 10,000 blocks with a home at 0, in its 21st
+  round, 121 ms where it was 134; the undo of a bold there 90 ms where it was 95).
 
 ## 0.2.0, 2026-12-12
 

@@ -2115,6 +2115,8 @@ impl Doc {
     }
 
     fn set_counts(&mut self, q: u32, a: u64, b: u64, n: u64) {
+        // (What registers were found to show may change with it: `Reg::shown`.)
+        self.count_epoch += 1;
         let map = &mut self.counts[q as usize];
         if let Some((&s, &(e, x))) = map.range(..a).next_back()
             && e > a

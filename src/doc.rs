@@ -231,6 +231,9 @@ pub struct Doc {
     /// Per peer index: undo counts of counter ranges ever undone, start to
     /// (end, count).
     pub(crate) counts: Vec<BTreeMap<u64, (u64, u64)>>,
+    /// Raised by every change of `counts`: what a register was found to show is good while
+    /// this is what it was then (`Reg::shown`). Not part of the state.
+    pub(crate) count_epoch: u64,
     pub(crate) undo: UndoState,
     pub(crate) pending: Pending,
     pub(crate) changes: Vec<ChangeSet>,
@@ -293,6 +296,7 @@ impl Doc {
             dels_off: HashSet::new(),
             reading: None,
             counts: Vec::new(),
+            count_epoch: 0,
             undo: UndoState::default(),
             pending: Pending::default(),
             changes: Vec::new(),

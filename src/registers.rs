@@ -15,6 +15,7 @@
 
 use std::collections::HashSet;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
 use crate::changes::Change;
 use crate::doc::{Doc, pairs_get};
@@ -48,12 +49,20 @@ const NONE: u32 = u32::MAX;
 
 /// A register written by a `Field` or a `MapSet`: every write of it, by log
 /// index, in the order this replica integrated them (so ascending).
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub(crate) struct Reg {
     pub writes: Vec<u32>,
     /// The write with the largest stamp (its place in `writes`), standing or not: what
     /// is shown, unless it does not stand.
     top: u32,
+    /// The write it shows (its log index; `NONE`: none stands), as last found, valid while the
+    /// document's undo counts are those of `shown_at` (`Doc::count_epoch`; `u64::MAX`: never
+    /// found, or its writes changed since). Whether a write stands depends on the undo counts
+    /// and the register's own writes alone, so nothing else can make it stale. Not part of the
+    /// state: a cache (atomics, so that a read through `&Doc` can fill it and `Doc` stays
+    /// `Sync`).
+    shown: AtomicU32,
+    shown_at: AtomicU64,
     /// Only once a yielding choice was integrated (a field's): how many of its writes yield, and
     /// for each peer the largest counter of its writes that do not (choices and backs, standing
     /// or not, never lowered: a superset of the firm writes, so "no write of it that a yielding
@@ -77,8 +86,29 @@ impl Default for Reg {
         Reg {
             writes: Vec::new(),
             top: NONE,
+            shown: AtomicU32::new(NONE),
+            shown_at: AtomicU64::new(u64::MAX),
             yields: None,
         }
+    }
+}
+
+impl Clone for Reg {
+    fn clone(&self) -> Reg {
+        Reg {
+            writes: self.writes.clone(),
+            top: self.top,
+            shown: AtomicU32::new(self.shown.load(Ordering::Relaxed)),
+            shown_at: AtomicU64::new(self.shown_at.load(Ordering::Relaxed)),
+            yields: self.yields.clone(),
+        }
+    }
+}
+
+impl Reg {
+    /// Forgets the write it was found to show (its writes changed).
+    fn forget_shown(&self) {
+        self.shown_at.store(u64::MAX, Ordering::Relaxed);
     }
 }
 
@@ -479,14 +509,56 @@ impl Doc {
         if self.write_stands(k, r, top) {
             return Some(top);
         }
-        if r.yields.is_some() {
-            return self.shown_rec_by_writer(k, r, &self.firm_summary(k, r, &[]));
+        // (A place register's writes are read through its key, `write_of`: it is never cached,
+        // so a read of one without its key cannot leave an answer for one with it.)
+        let cached = !matches!(k, Some(RegKey::Place { .. }));
+        let epoch = self.count_epoch;
+        if cached && r.shown_at.load(Ordering::Relaxed) == epoch {
+            let s = r.shown.load(Ordering::Relaxed);
+            return (s != NONE).then_some(s);
         }
-        r.writes
-            .iter()
-            .copied()
-            .filter(|&rec| self.write_stands(k, r, rec))
-            .max_by_key(|&rec| self.log.get(rec).stamp())
+        let found = if r.yields.is_some() {
+            self.shown_rec_by_writer(k, r, &self.firm_summary(k, r, &[]))
+        } else {
+            self.newest_standing(k, r)
+        };
+        if cached {
+            r.shown.store(found.unwrap_or(NONE), Ordering::Relaxed);
+            r.shown_at.store(epoch, Ordering::Relaxed);
+        }
+        found
+    }
+
+    /// The write of `r` (with no yielding writes) with the largest stamp of those that stand:
+    /// its writes read from the newest integrated, a write's stamp compared before whether it
+    /// stands is asked (writes come mostly in the order of their stamps, so most are passed by
+    /// their stamp alone), and whether one is turned off asked with the index of its writer
+    /// kept from the write before (most are one writer's).
+    fn newest_standing(&self, k: Option<&RegKey>, r: &Reg) -> Option<u32> {
+        let mut best: Option<(Stamp, u32)> = None;
+        let mut writer: Option<(PeerId, Option<u32>)> = None;
+        for &rec in r.writes.iter().rev() {
+            let s = self.log.get(rec).stamp();
+            if best.is_some_and(|b| s <= b.0) {
+                continue;
+            }
+            let id = self.write_id(rec, k);
+            let q = match writer {
+                Some((p, q)) if p == id.peer => q,
+                _ => {
+                    let q = self.known_peer(id.peer);
+                    writer = Some((id.peer, q));
+                    q
+                }
+            };
+            if q.is_some_and(|q| self.count_at(q, id.counter) % 2 == 1) {
+                continue;
+            }
+            if self.write_stands(k, r, rec) {
+                best = Some((s, rec));
+            }
+        }
+        best.map(|b| b.1)
     }
 
     /// [`shown_rec`](Doc::shown_rec)'s scan of a register with yielding writes, in O(its writes +
@@ -824,6 +896,7 @@ impl Doc {
                 r.writes.reserve_exact((r.writes.len() / 2).max(1));
             }
             r.writes.push(rec);
+            r.forget_shown();
             if let Some(y) = made {
                 r.yields = Some(y);
             }
@@ -925,6 +998,7 @@ impl Doc {
             .is_some_and(|&w| matches!(self.write_of(w, Some(key)), Some(Write::Yielding { .. })));
         let mut r = std::mem::take(self.reg_mut(key));
         let popped = r.writes.pop();
+        r.forget_shown();
         if popped_yields && let Some(y) = &mut r.yields {
             // (Its largest counters stay: a superset is enough. None left: none kept.)
             y.count -= 1;
@@ -979,6 +1053,45 @@ impl Doc {
 
     /// Every register's newest write, found again.
     pub(crate) fn check_registers(&self) -> Result<(), String> {
+        // What a register was found to show, while it counts as good, found again by the scan
+        // of every write.
+        let keyed = self
+            .fields
+            .iter()
+            .map(|((peer, counter, key), r)| {
+                let k = RegKey::Field {
+                    peer: *peer,
+                    counter: *counter,
+                    key: key.clone(),
+                };
+                (k, r)
+            })
+            .chain(self.maps.iter().map(|((map, key), r)| {
+                let k = RegKey::Map {
+                    map: map.clone(),
+                    key: key.clone(),
+                };
+                (k, r)
+            }));
+        for (k, r) in keyed {
+            if r.shown_at.load(Ordering::Relaxed) != self.count_epoch {
+                continue;
+            }
+            let s = r.shown.load(Ordering::Relaxed);
+            let k = Some(&k);
+            let again = if r.yields.is_some() {
+                self.shown_rec_by_writer(k, r, &self.firm_summary(k, r, &[]))
+            } else {
+                r.writes
+                    .iter()
+                    .copied()
+                    .filter(|&rec| self.write_stands(k, r, rec))
+                    .max_by_key(|&rec| self.log.get(rec).stamp())
+            };
+            if (s != NONE).then_some(s) != again {
+                return Err("what a register was found to show is stale".into());
+            }
+        }
         for r in self
             .fields
             .values()
