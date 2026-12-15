@@ -83,7 +83,7 @@ pub fn update_info(bytes: &[u8], limits: &Limits) -> Result<UpdateInfo, Error> {
         let e = peers.entry(op.id.peer).or_insert((op.id.counter, op.end()));
         e.0 = e.0.min(op.id.counter);
         e.1 = e.1.max(op.end());
-        max_lamport = max_lamport.max(op.lamport + op.len - 1);
+        max_lamport = max_lamport.max(op.lamport + op.len() - 1);
     }
     Ok(UpdateInfo {
         doc: dec.doc,
@@ -198,9 +198,9 @@ impl Doc {
         }
         let ahead = self.opts.limits.max_lamport_ahead;
         if ahead != u64::MAX {
-            let all: u64 = dec.ops.iter().map(|op| op.len).sum();
+            let all: u64 = dec.ops.iter().map(|op| op.len()).sum();
             let most = self.max_lamport.saturating_add(all).saturating_add(ahead);
-            if dec.ops.iter().any(|op| op.lamport + op.len - 1 > most) {
+            if dec.ops.iter().any(|op| op.lamport + op.len() - 1 > most) {
                 return Err(Error::Limit(LimitKind::Lamport));
             }
         }
@@ -261,6 +261,7 @@ impl Doc {
             return Ok(());
         }
         let Body::Text {
+            len: _,
             left,
             right,
             rv,
@@ -279,6 +280,7 @@ impl Doc {
         for r in self.log.range(p, counter, end) {
             let old = self.log.get(r);
             let Body::Text {
+                len: _,
                 left: l0,
                 right: r0,
                 rv: rv0,
@@ -317,7 +319,7 @@ impl Doc {
 
     /// Where the `k`-th character of a text of peer `p` starts in it.
     fn byte_in(&self, p: u32, op: &Op, text: &str, k: u64) -> usize {
-        if text.len() as u64 == op.len {
+        if text.len() as u64 == op.len() {
             return k as usize;
         }
         let c = op.id.counter + k;
@@ -469,7 +471,7 @@ impl Doc {
                     e.insert(op);
                 }
                 Entry::Occupied(mut e) => {
-                    let other = if e.get().len < op.len {
+                    let other = if e.get().len() < op.len() {
                         std::mem::replace(e.get_mut(), op)
                     } else {
                         op
@@ -560,7 +562,7 @@ impl Doc {
         let bytes: usize = cand
             .iter()
             .map(|(k, op)| match self.pending.ops.get(k) {
-                Some(w) if waits_again(k) && w.op.len >= op.len => w.op.weight(),
+                Some(w) if waits_again(k) && w.op.len() >= op.len() => w.op.weight(),
                 _ => op.weight(),
             })
             .sum();
@@ -771,7 +773,7 @@ fn check_input<'a>(ops: impl Iterator<Item = &'a Op>) -> Result<(), Error> {
     if ops.len() < 2 {
         return Ok(());
     }
-    ops.sort_by_key(|op| (op.id.peer, op.id.counter, std::cmp::Reverse(op.len)));
+    ops.sort_by_key(|op| (op.id.peer, op.id.counter, std::cmp::Reverse(op.len())));
     // The operation that reaches furthest, and how far into its text the last one compared
     // with it began (elements, bytes).
     let mut reach: Option<(&Op, u64, usize)> = None;
@@ -798,6 +800,7 @@ fn check_input<'a>(ops: impl Iterator<Item = &'a Op>) -> Result<(), Error> {
 fn agree(y: &Op, x: &Op, k: &mut u64, b: &mut usize) -> bool {
     let (
         Body::Text {
+            len: _,
             left: l0,
             right: r0,
             rv: rv0,
@@ -805,6 +808,7 @@ fn agree(y: &Op, x: &Op, k: &mut u64, b: &mut usize) -> bool {
             text: t0,
         },
         Body::Text {
+            len: _,
             left,
             right,
             rv,

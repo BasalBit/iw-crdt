@@ -196,6 +196,10 @@ pub(crate) enum Body {
     /// by), `ins` the mark operations the writer had, the characters'
     /// own marks and which elements they are copies of (a move).
     Text {
+        /// Its characters ([`Op::len`]; kept beside the text, which would be counted in a
+        /// time linear in it; a `u32` sits in the room after the variant's tag, so the body is
+        /// no larger for it). A text of more than `u32::MAX` characters is refused.
+        len: u32,
         left: Option<Id>,
         right: Option<Id>,
         rv: Option<Id>,
@@ -366,13 +370,21 @@ const OP_WEIGHT: usize = 200;
 pub(crate) struct Op {
     pub id: Id,
     pub lamport: u64,
-    pub len: u64,
     pub body: Body,
 }
 
 impl Op {
+    /// How many counters it takes: a text's characters, a move's heads, else one.
+    pub fn len(&self) -> u64 {
+        match &self.body {
+            Body::Text { len, .. } => u64::from(*len),
+            Body::Move(m) => m.heads.len() as u64,
+            _ => 1,
+        }
+    }
+
     pub fn end(&self) -> u64 {
-        self.id.counter + self.len
+        self.id.counter + self.len()
     }
 
     pub fn stamp(&self) -> Stamp {
@@ -493,7 +505,7 @@ impl Op {
                 let ins = if parts.copies.is_empty() {
                     parts.clone()
                 } else {
-                    let copies: Copies = copies_within(&parts.copies, skip, self.len).into();
+                    let copies: Copies = copies_within(&parts.copies, skip, self.len()).into();
                     ins(
                         parts.seen.clone(),
                         parts.marks.clone(),
@@ -507,8 +519,8 @@ impl Op {
                 Op {
                     id: Id::new(self.id.peer, self.id.counter + skip),
                     lamport: self.lamport + skip,
-                    len: self.len - skip,
                     body: Body::Text {
+                        len: (self.len() - skip) as u32,
                         left: Some(Id::new(self.id.peer, self.id.counter + skip - 1)),
                         right: *right,
                         rv: *rv,

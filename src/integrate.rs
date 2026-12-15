@@ -385,8 +385,9 @@ impl Doc {
                 && self.run_takes(op, t.len())
             {
                 let op = self.log.get_mut(last);
-                op.len += n;
-                if let Body::Text { text, .. } = &mut op.body {
+                if let Body::Text { text, len, .. } = &mut op.body {
+                    // (A run holds at most `RUN_MAX` bytes.)
+                    *len += n as u32;
                     // (One allocation the size of the text: the log keeps no room to spare.)
                     let mut s = std::mem::take(text).into_string();
                     s.reserve_exact(t.len());
@@ -414,7 +415,7 @@ impl Doc {
                     let at = self.place_piece(vat.0, vat.1 + 1, p);
                     self.cap_piece(at);
                 }
-                let last_lamport = self.log.get(last).lamport + self.log.get(last).len - 1;
+                let last_lamport = self.log.get(last).lamport + self.log.get(last).len() - 1;
                 self.max_lamport = self.max_lamport.max(last_lamport);
                 extended = true;
             }
@@ -424,6 +425,8 @@ impl Doc {
             let ins = self.shared_ins(crate::op::ins(seen, explicit_pairs, copies));
             let body = match content {
                 NewContent::Text(t) => Body::Text {
+                    // (A text's bytes are counted in a `u32` already, `bytes` above.)
+                    len: n as u32,
                     left,
                     right,
                     rv,
@@ -448,12 +451,7 @@ impl Doc {
                     }),
                 },
             };
-            let op = Op {
-                id,
-                lamport,
-                len: n,
-                body,
-            };
+            let op = Op { id, lamport, body };
             let rec = self.log.push(self.me, op);
             self.made(Made::Inserted { rec });
             let place = match v {
@@ -538,7 +536,7 @@ impl Doc {
         match &op.body {
             Body::Text { text, .. } => {
                 text.len() + bytes <= RUN_MAX.min(self.opts.limits.max_string_bytes)
-                    && op.lamport + op.len < MAX_ID / 2
+                    && op.lamport + op.len() < MAX_ID / 2
             }
             _ => false,
         }
@@ -613,7 +611,6 @@ impl Doc {
         let op = Op {
             id: Id::new(self.peer, counter),
             lamport,
-            len: 1,
             body: Body::Delete {
                 targets: targets.into(),
                 repeats: crate::op::no_prefix(),
@@ -692,7 +689,6 @@ impl Doc {
         let op = Op {
             id: Id::new(self.peer, counter),
             lamport,
-            len: 1,
             body: Body::Mark(Box::new(SetMark {
                 key: self.key(key),
                 value,
@@ -883,7 +879,6 @@ impl Doc {
         let op = Op {
             id,
             lamport,
-            len: k,
             body: Body::Move(Box::new(MoveOp {
                 order: crate::op::head_order(heads),
                 heads: heads.into(),
@@ -948,7 +943,7 @@ impl Doc {
         let p = self.peer_idx(op.id.peer);
         debug_assert_eq!(op.id.counter, self.vv[p as usize]);
         self.vv[p as usize] = op.end();
-        self.max_lamport = self.max_lamport.max(op.lamport + op.len - 1);
+        self.max_lamport = self.max_lamport.max(op.lamport + op.len() - 1);
         if p != self.me {
             self.my_vv = None;
         }
@@ -1175,6 +1170,7 @@ impl Doc {
         let prev = self.log.last_of(p).filter(|&r| {
             let last = self.log.get(r);
             let Body::Text {
+                len: _,
                 left,
                 right,
                 rv,
@@ -1188,18 +1184,20 @@ impl Doc {
             ins.copies.is_empty()
                 && last.end() == op.id.counter
                 && *left == Some(Id::new(op.id.peer, op.id.counter - 1))
-                && last.lamport + last.len <= op.lamport
+                && last.lamport + last.len() <= op.lamport
                 && goes_on(last, *right, *rv, seen, marks)
                 && self.run_takes(last, text.len())
         });
         let (rec, skip) = match prev {
             Some(r) => {
+                let n = op.len();
                 let last = self.log.get_mut(r);
-                let skip = last.len;
-                last.len += op.len;
-                if let (Body::Text { text, .. }, Body::Text { text: t, .. }) =
+                let skip = last.len();
+                if let (Body::Text { text, len, .. }, Body::Text { text: t, .. }) =
                     (&mut last.body, &op.body)
                 {
+                    // (A run holds at most `RUN_MAX` bytes.)
+                    *len += n as u32;
                     let mut s = std::mem::take(text).into_string();
                     s.reserve_exact(t.len());
                     s.push_str(t);
@@ -1367,9 +1365,10 @@ impl Doc {
     fn integrate_insert(&mut self, rec: u32, skip: u64) {
         let op = self.log.get(rec);
         let id = Id::new(op.id.peer, op.id.counter + skip);
-        let n = op.len - skip;
+        let n = op.len() - skip;
         let (first, right, rv, seen, marks, embed, byte_start, bytes, utf16) = match &op.body {
             Body::Text {
+                len: _,
                 left,
                 right,
                 rv,
@@ -2275,7 +2274,6 @@ impl Doc {
         let op = Op {
             id: Id::new(self.peer, counter),
             lamport,
-            len: 1,
             body: Body::Undo {
                 targets: targets.into(),
             },
@@ -2318,7 +2316,7 @@ impl Doc {
                 }
                 let after = op.id.peer == me.peer && op.id.counter > me.counter
                     || vv_get(seen, me.peer) > me.counter;
-                for k in 0..op.len {
+                for k in 0..op.len() {
                     let id = Id::new(op.id.peer, op.id.counter + k);
                     let is = if in_past(id) {
                         direct.iter().any(|r| r.contains(id))

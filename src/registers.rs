@@ -713,7 +713,6 @@ impl Doc {
         let op = Op {
             id: Id::new(self.peer, counter),
             lamport,
-            len: 1,
             body,
         };
         self.integrate(op, true);

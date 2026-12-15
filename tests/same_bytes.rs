@@ -359,3 +359,95 @@ fn a_session_writes_the_same_bytes() {
     );
     assert!(a.snapshot().len() > 10_000);
 }
+
+/// What the compact operations cost against 0.2.0, in one process, the two interleaved: the load
+/// of a snapshot (`SAME_BYTES_LOAD`, else 0.2.0's after 200,000 edits in `SAME_BYTES_DUMPS`), a
+/// snapshot written, a run of typing (each key goes on in the last operation), keys at places
+/// spread over the document, and the import of those keys by a second replica. Medians of
+/// `SAME_BYTES_ROUNDS` (5) rounds, in ms.
+#[test]
+#[ignore = "a measurement: run in release, quiet"]
+fn costs_against_020() {
+    let path = std::env::var("SAME_BYTES_LOAD").ok().or_else(|| {
+        std::env::var("SAME_BYTES_DUMPS")
+            .ok()
+            .map(|d| format!("{d}/old-200000.snap"))
+    });
+    let Some(path) = path else {
+        eprintln!("same_bytes: no snapshot named; nothing measured");
+        return;
+    };
+    let bytes = std::fs::read(&path).unwrap();
+    let rounds: usize = std::env::var("SAME_BYTES_ROUNDS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(5);
+    macro_rules! measure {
+        ($m:ident) => {{
+            use std::time::Instant;
+            let ms = |t: Instant| t.elapsed().as_secs_f64() * 1e3;
+            let t = Instant::now();
+            let mut a = $m::load(1, &bytes).unwrap();
+            let load = ms(t);
+            let t = Instant::now();
+            let snap = a.snapshot();
+            let snapshot = ms(t);
+            std::hint::black_box(snap);
+            let mut b = $m::load(2, &bytes).unwrap();
+            let since = a.version();
+            let mid = a.len() / 2;
+            let t = Instant::now();
+            for i in 0..2_000 {
+                let mut tx = a.transact();
+                tx.insert(mid + i, "e", InsertMarks::Inherit).unwrap();
+                tx.commit();
+            }
+            let run = ms(t) / 2_000.0;
+            let mut r = $m::Rng(11);
+            let t = Instant::now();
+            for _ in 0..2_000 {
+                let at = r.below(a.len());
+                let mut tx = a.transact();
+                tx.insert(at, "x", InsertMarks::Inherit).unwrap();
+                tx.commit();
+            }
+            let spread = ms(t) / 2_000.0;
+            let update = a.export_since(&since);
+            let t = Instant::now();
+            b.import(&update).unwrap();
+            let import = ms(t);
+            [load, snapshot, run, spread, import]
+        }};
+    }
+    let mut now_rows: Vec<[f64; 5]> = Vec::new();
+    let mut old_rows: Vec<[f64; 5]> = Vec::new();
+    for _ in 0..rounds {
+        {
+            use iw_crdt_020::InsertMarks;
+            old_rows.push(measure!(old));
+        }
+        {
+            use iw_crdt::InsertMarks;
+            now_rows.push(measure!(now));
+        }
+    }
+    let median = |rows: &[[f64; 5]], k: usize| {
+        let mut v: Vec<f64> = rows.iter().map(|r| r[k]).collect();
+        v.sort_by(f64::total_cmp);
+        v[v.len() / 2]
+    };
+    let names = [
+        "load",
+        "snapshot",
+        "a key of a run",
+        "a key at a spread place",
+        "import of 4,000 keys",
+    ];
+    for (k, name) in names.iter().enumerate() {
+        eprintln!(
+            "same_bytes: {name:<24} 0.2.0 {:>9.4} ms   now {:>9.4} ms",
+            median(&old_rows, k),
+            median(&now_rows, k)
+        );
+    }
+}

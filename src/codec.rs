@@ -346,7 +346,7 @@ impl<'a> Encoder<'a> {
         // An insertion with copies (of the part written) is written with tags of its own.
         let copies: Vec<CopyRun> = match &op.body {
             Body::Text { ins, .. } | Body::Embed { ins, .. } if !ins.copies.is_empty() => {
-                copies_within(&ins.copies, skip, op.len)
+                copies_within(&ins.copies, skip, op.len())
             }
             _ => Vec::new(),
         };
@@ -364,6 +364,7 @@ impl<'a> Encoder<'a> {
         self.body.varint(op.lamport + skip);
         match &op.body {
             Body::Text {
+                len: _,
                 left,
                 right,
                 rv,
@@ -935,8 +936,14 @@ fn read_op(
                 if copies.last().is_some_and(|l| l.at + l.len > len) {
                     return Err(r.fail("copies past the insertion"));
                 }
+                // (An operation counts a text's characters in a `u32`: past it only with a
+                // `max_string_bytes` raised past 4 GiB.)
+                let Ok(len32) = u32::try_from(len) else {
+                    return Err(Error::Limit(LimitKind::StringBytes));
+                };
                 (
                     Body::Text {
+                        len: len32,
                         left,
                         right,
                         rv,
@@ -1201,7 +1208,6 @@ fn read_op(
     Ok(Op {
         id: Id::new(peer, counter),
         lamport,
-        len,
         body,
     })
 }

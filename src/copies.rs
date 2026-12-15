@@ -161,7 +161,7 @@ impl Doc {
         if copies.is_empty() {
             return;
         }
-        let runs = copies_within(copies, from - op.id.counter, op.len);
+        let runs = copies_within(copies, from - op.id.counter, op.len());
         let Some(q) = self.known_peer(op.id.peer) else {
             return;
         };
@@ -534,7 +534,7 @@ impl Doc {
             else {
                 continue;
             };
-            for k in 0..op.len {
+            for k in 0..op.len() {
                 let me = Id::new(op.id.peer, op.id.counter + k);
                 let Some(p) = at_of(me) else {
                     continue;

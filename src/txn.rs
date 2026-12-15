@@ -158,8 +158,8 @@ impl Doc {
                     // (Before the text goes: the pieces are cut by it.)
                     self.remove_elements(end - chars, end);
                     let op = self.log.get_mut(rec);
-                    op.len -= chars;
-                    if let Body::Text { text, .. } = &mut op.body {
+                    if let Body::Text { text, len, .. } = &mut op.body {
+                        *len -= chars as u32;
                         let n = text.len() - bytes;
                         *text = text[..n].into();
                     }

@@ -1712,7 +1712,7 @@ impl Doc {
     /// however long the list is.
     pub(crate) fn place_positions(&mut self, gap: Gap, rec: u32) -> bool {
         let op = self.log.get(rec);
-        let (id, k) = (op.id, op.len);
+        let (id, k) = (op.id, op.len());
         let Body::Move(m) = &op.body else {
             return false;
         };
@@ -1827,7 +1827,7 @@ impl Doc {
     /// taken out before them, and nothing else can come during one.)
     pub(crate) fn unplace_positions(&mut self, rec: u32) {
         let op = self.log.get(rec);
-        let (id, k) = (op.id, op.len);
+        let (id, k) = (op.id, op.len());
         let Some(q) = self.known_peer(id.peer) else {
             return;
         };
@@ -2320,7 +2320,7 @@ impl Doc {
         let mut plain: HashMap<Gap, Vec<PosEntry>> = HashMap::new();
         for rec in moves {
             let op = self.log.get(rec);
-            let (id, k) = (op.id, op.len);
+            let (id, k) = (op.id, op.len());
             let Body::Move(m) = &op.body else {
                 return Err("an operation that is no move has positions".into());
             };

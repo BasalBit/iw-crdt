@@ -104,6 +104,13 @@ pub enum RedoDeletion {
     LeaveRestored,
 }
 
+/// What a register's entry, an undone one and a repair count for themselves: their sizes in 0.2.0
+/// on a 64-bit target. An optional id or stamp is smaller since 0.2.1 (a `PeerId` has a niche);
+/// the counts stay what they were, so that the undo limits keep the same steps.
+const REG_ENTRY_BYTES: usize = 200;
+const REG_UNDONE_BYTES: usize = 160;
+const REPAIR_BYTES: usize = 136;
+
 /// About the bytes a group holds (its place in the stack, its own vector and what its
 /// entries hold on the heap; values that are shared are not counted).
 fn group_bytes(g: &[Entry]) -> usize {
@@ -112,20 +119,14 @@ fn group_bytes(g: &[Entry]) -> usize {
         .iter()
         .map(|e| match e {
             Entry::Ops { .. } => 0,
-            Entry::Reg(w) => {
-                std::mem::size_of::<RegEntry>() + w.ops.capacity() * std::mem::size_of::<u64>()
-            }
-            Entry::Undone(u) => {
-                std::mem::size_of::<RegUndone>() + u.ops.capacity() * std::mem::size_of::<u64>()
-            }
+            Entry::Reg(w) => REG_ENTRY_BYTES + w.ops.capacity() * std::mem::size_of::<u64>(),
+            Entry::Undone(u) => REG_UNDONE_BYTES + u.ops.capacity() * std::mem::size_of::<u64>(),
             Entry::Redelete(r) => {
                 std::mem::size_of::<Redeletion>()
                     + (r.named.capacity() + r.back.capacity()) * ranges
             }
-            Entry::Repaired(_) => std::mem::size_of::<Repair>(),
-            Entry::Kept(w) => {
-                std::mem::size_of::<RegEntry>() + w.ops.capacity() * std::mem::size_of::<u64>()
-            }
+            Entry::Repaired(_) => REPAIR_BYTES,
+            Entry::Kept(w) => REG_ENTRY_BYTES + w.ops.capacity() * std::mem::size_of::<u64>(),
         })
         .sum();
     std::mem::size_of::<(Vec<Entry>, usize)>() + std::mem::size_of_val(g) + heap
@@ -866,7 +867,6 @@ impl Doc {
         let op = Op {
             id: Id::new(self.peer, counter),
             lamport,
-            len: 1,
             body: Body::Delete {
                 targets: targets.into(),
                 repeats: repeats.to_vec().into(),
@@ -1024,4 +1024,27 @@ fn without(range: (u64, u64), gone: &[(u64, u64)]) -> Vec<(u64, u64)> {
         out.push((at, range.1));
     }
     out
+}
+
+#[cfg(test)]
+mod sizes {
+    /// The sizes `group_bytes` counts are 0.2.0's (`REG_ENTRY_BYTES` and the others); the sizes
+    /// now are what a model of the types gave for both versions (0.2.0: 200, 160 and 136), so the
+    /// model is held here and a change of these types is noticed.
+    #[test]
+    #[cfg(target_pointer_width = "64")]
+    fn the_entries_are_as_the_model_of_their_sizes_says() {
+        use std::mem::size_of;
+        assert_eq!(
+            (
+                size_of::<crate::registers::RegEntry>(),
+                size_of::<crate::registers::RegUndone>(),
+                size_of::<super::Repair>(),
+            ),
+            (184, 152, 120)
+        );
+        assert_eq!(size_of::<crate::id::IdRange>(), 24);
+        assert_eq!(size_of::<super::Redeletion>(), 72);
+        assert_eq!(size_of::<super::Entry>(), 24);
+    }
 }

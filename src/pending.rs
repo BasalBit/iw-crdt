@@ -40,7 +40,7 @@ impl Pending {
     /// counter the longer one is kept.
     pub fn add(&mut self, op: Op, missing: Id) {
         let k = (op.id.peer, op.id.counter);
-        if self.ops.get(&k).is_some_and(|w| w.op.len >= op.len) {
+        if self.ops.get(&k).is_some_and(|w| w.op.len() >= op.len()) {
             return;
         }
         self.remove(&k);

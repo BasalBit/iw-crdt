@@ -1,5 +1,5 @@
 //! The memory a loaded document holds, part by part, and the first mark operation after a load
-//! (Inner Word's Release A, the C3 follow-up's E1). Ignored: run in release on a snapshot,
+//! (Inner Word's Release A, the C3 follow-up's E1 and E2). Ignored: run in release on a snapshot,
 //!
 //! ```text
 //! IW_PROBE_SNAP=<file> cargo test --release --lib mem_probe -- --ignored --nocapture
@@ -124,6 +124,31 @@ fn mem_probe() {
         part(&mut d, |d| d.sections.positions = Default::default()),
     ));
     rows.push(("deps", part(&mut d, |d| d.deps = Default::default())));
+    rows.push((
+        "ids (pieces by counter)",
+        part(&mut d, |d| d.ids = Default::default()),
+    ));
+    rows.push((
+        "sections: keys",
+        part(&mut d, |d| d.sections.keys = Default::default()),
+    ));
+    rows.push((
+        "sections: order",
+        part(&mut d, |d| d.sections.order = Default::default()),
+    ));
+    rows.push((
+        "copies (copied, copies, made_of)",
+        part(&mut d, |d| {
+            d.copied = Default::default();
+            d.copies = Default::default();
+            d.made_of = Default::default();
+        }),
+    ));
+    rows.push(("counts", part(&mut d, |d| d.counts = Default::default())));
+    rows.push((
+        "the undo state",
+        part(&mut d, |d| d.undo = Default::default()),
+    ));
     let (mut writes, mut room, mut regs) = (0usize, 0usize, 0usize);
     for r in d
         .fields
