@@ -1,6 +1,6 @@
-# Memory, 0.2.1 (2026-12-15)
+# Memory, 0.2.1 (2026-12-15, again 2026-12-16)
 
-`cargo run --release --manifest-path compare/Cargo.toml -- --runs 1 --only traces,book`, iw-crdt 0.2.1 as prepared on the branch release-a-memory. Only the rows of memory are quoted in README.md; the times of this run are not (one run, not a quiet machine). The memory of 0.2.0 is in `results.md` beside this file.
+`cargo run --release --manifest-path compare/Cargo.toml -- --runs 1 --only traces,book`, iw-crdt 0.2.1 as prepared on the branch release-a-memory (2022d9c), run again on 16c670d (the code as released) on 2026-12-16 with the same memory in every row. Only the rows of memory are quoted in README.md; the times of this run are not (one run, not a quiet machine). The memory of 0.2.0 is in `results.md` beside this file.
 
 | | iw-crdt | Yrs | Loro |
 |---|---:|---:|---:|

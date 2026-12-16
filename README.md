@@ -5,9 +5,9 @@ document, formatting as marks with an expand rule per key, last-writer-wins fiel
 sections that move as themselves, undo of one's own changes, sync by version vectors and binary
 updates.
 
-No dependency, `#![forbid(unsafe_code)]`, MIT (`LICENSE`). Version 0.2.1 (prepared, not released yet:
-less memory, the same format and API), format version 4; 0.2.0, format version 4, released
-on crates.io on 2026-12-12 (`CHANGELOG.md`, "Status" below); 0.1.0, format version 3, on 2026-12-04.
+No dependency, `#![forbid(unsafe_code)]`, MIT (`LICENSE`). Version 0.2.1 (less memory, the same
+format and API), format version 4, released on crates.io on 2026-12-16; 0.2.0, format version 4,
+on 2026-12-12 (`CHANGELOG.md`, "Status" below); 0.1.0, format version 3, on 2026-12-04.
 
 ## How it compares with Yrs and Loro
 
@@ -18,7 +18,7 @@ checked against the text (and formatting) it must hold; the three pass every che
 five runs, each measurement in a process of its own, release build, on an otherwise quiet Apple M4
 Pro (14 cores, 24 GB), macOS 27.0.1, rustc 1.97.1, iw-crdt as it is now (`2f51237dfe0f`), on
 2026-12-04. Lower is better in every row. The two rows of memory are 0.2.1's, measured again on
-2026-12-15 (`--only traces,book`; a count of the allocator, the same in every run): 0.2.0 held
+2026-12-15 and 2026-12-16 (`--only traces,book`; a count of the allocator, the same in every run): 0.2.0 held
 28.36 MB after automerge-paper and 4.54 MB after the book's load (`compare/results/memory-0.2.1.md`).
 
 | | iw-crdt | Yrs | Loro |
@@ -86,7 +86,7 @@ run's value. What the three can do beyond what is timed, from their own document
 | Earlier versions of a document | no | snapshots of a version, with garbage collection off | `checkout` of any version |
 | Wire format | its own | Yjs's | its own |
 | Other crates in its build; `unsafe` in its own sources | none; none | 33; yes | 106; yes |
-| Released on crates.io | since 2026 (0.1.0, 0.2.0) | since 2020 | since 2022 |
+| Released on crates.io | since 2026 (0.1.0, 0.2.0, 0.2.1) | since 2020 | since 2022 |
 
 ## Using it
 
@@ -410,8 +410,9 @@ to 4; 0.1.0 wrote version 3 and reads 1 to 3, and refuses version 4 whole.
 
 ## Status
 
-0.2.0 (format 4: links, yielding field writes, a digest that reads the ids shown), released on
-crates.io on 2026-12-12. 0.1.0 was released on 2026-12-04, the first release. Written and tested in 2026 as the
+0.2.1 (format 4, as 0.2.0; less memory, the same bytes written and the same API), released on
+crates.io on 2026-12-16. 0.2.0 (format 4: links, yielding field writes, a digest that reads the
+ids shown) was released on 2026-12-12, 0.1.0 on 2026-12-04, the first release. Written and tested in 2026 as the
 engine of a writing app's sync, alone and behind that app's editor; nothing in it is about the app.
 
 What was tested, and how:
