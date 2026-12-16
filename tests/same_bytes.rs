@@ -3,9 +3,11 @@
 //! same snapshots, the same updates and the same digests, and the same edits made after a load
 //! give the same bytes again.
 //!
-//! - `fuzz_corpora`: every file of the fuzz corpora of `import_update`, `import_batch` and
-//!   `snapshot` (in `fuzz/corpus/`, when it is there), loaded by both (refused by both, or the
-//!   same bytes out). `SAME_BYTES_CORPUS_MAX` caps the files per target.
+//! - `fuzz_corpora`: the seeds kept in `tests/data/same_bytes/` (900 KB, picked from the fuzz corpora of
+//!   `import_update`, `import_batch` and `snapshot` by `pick_seeds`) and every file of those
+//!   corpora (in `fuzz/corpus/`, when it is there), loaded by both (refused by both, or the same
+//!   bytes out). `SAME_BYTES_CORPUS_MAX` caps the files per target. It fails when it compared
+//!   nothing.
 //! - `dumps`: snapshots that 0.2.0 wrote after 0, 50,000, 100,000 and 200,000 edits of two
 //!   peers (typing, deletions, block markers and their fields, yielding fields, map entries,
 //!   marks, moves of sections, undo and redo, exchanged updates), made by 0.2.0 itself into
@@ -81,8 +83,10 @@ macro_rules! workload {
                     .map_err(|e| format!("{e:?}"))
             }
 
+            /// An update imported into an empty replica of the fuzz targets' document (`DOC`
+            /// of `fuzz/src/lib.rs`: an update of another is refused at its header).
             pub fn import(bytes: &[u8]) -> Result<Vec<u8>, String> {
-                let mut d = Doc::new(PeerId::new(9).unwrap(), DocId::new(0), options());
+                let mut d = Doc::new(PeerId::new(9).unwrap(), DocId::new(5), options());
                 match d.import(bytes) {
                     Ok(_) => Ok(d.snapshot()),
                     Err(e) => Err(format!("{e:?}")),
@@ -91,7 +95,7 @@ macro_rules! workload {
 
             /// The parts imported one after another: each answer, and what the document then is.
             pub fn import_seq(parts: &[&[u8]]) -> (Vec<Result<(), String>>, Vec<u8>, u64) {
-                let mut d = Doc::new(PeerId::new(9).unwrap(), DocId::new(0), options());
+                let mut d = Doc::new(PeerId::new(9).unwrap(), DocId::new(5), options());
                 let answers = parts
                     .iter()
                     .map(|p| d.import(p).map(|_| ()).map_err(|e| format!("{e:?}")))
@@ -230,7 +234,85 @@ fn corpus_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("fuzz/corpus")
 }
 
-/// Every input of the three corpora: read by both, the same answer.
+/// The seeds kept in the repository, picked from the three corpora (`pick_seeds`): one file a
+/// target, `tests/data/same_bytes/<target>.seeds`, each input a length (four bytes,
+/// little-endian) and its bytes.
+fn seeds(target: &str) -> Vec<(PathBuf, Vec<u8>)> {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/data/same_bytes")
+        .join(format!("{target}.seeds"));
+    let Ok(all) = std::fs::read(&path) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    let mut rest = &all[..];
+    while !rest.is_empty() {
+        assert!(rest.len() >= 4, "{}: cut short", path.display());
+        let n = u32::from_le_bytes(rest[..4].try_into().unwrap()) as usize;
+        assert!(rest.len() >= 4 + n, "{}: cut short", path.display());
+        out.push((
+            path.join(format!("#{}", out.len())),
+            rest[4..4 + n].to_vec(),
+        ));
+        rest = &rest[4 + n..];
+    }
+    out
+}
+
+const TARGETS: [&str; 3] = ["import_update", "import_batch", "snapshot"];
+
+/// The files of a folder, by name; none when it is not there.
+fn files_in(dir: &Path) -> Vec<PathBuf> {
+    let Ok(dir) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut files: Vec<PathBuf> = dir
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.is_file())
+        .collect();
+    files.sort();
+    files
+}
+
+/// One input read by both versions, the same answer: for it and for it without its first byte,
+/// whether it loaded as a snapshot and whether it was imported (else refused alike).
+fn compare(f: &Path, target: &str, bytes: &[u8]) -> [(bool, bool); 2] {
+    let mut loaded = [(false, false); 2];
+    for (i, input) in [bytes, bytes.get(1..).unwrap_or(&[])]
+        .into_iter()
+        .enumerate()
+    {
+        let (a, b) = (now::load(3, input), old::load(3, input));
+        match (&a, &b) {
+            (Ok(a), Ok(b)) => {
+                assert!(
+                    now::out(a) == old::out(b),
+                    "{}: not the same bytes",
+                    f.display()
+                );
+                loaded[i].0 = true;
+            }
+            (Err(x), Err(y)) => assert_eq!(x, y, "{}: refused otherwise", f.display()),
+            _ => panic!("{}: one loads and the other does not", f.display()),
+        }
+        let imported = now::import(input);
+        assert_eq!(imported, old::import(input), "{}: import", f.display());
+        loaded[i].1 = imported.is_ok();
+    }
+    if target == "import_batch" {
+        let parts = split(bytes, 8);
+        assert!(
+            now::import_seq(&parts) == old::import_seq(&parts),
+            "{}: the parts imported in turn",
+            f.display()
+        );
+    }
+    loaded
+}
+
+/// Every input of the seeds kept in `tests/data/same_bytes/` and, when it is there, of the three
+/// fuzz corpora: read by both, the same answer. Fails when it compared nothing.
 #[test]
 fn fuzz_corpora() {
     let max: usize = std::env::var("SAME_BYTES_CORPUS_MAX")
@@ -238,53 +320,133 @@ fn fuzz_corpora() {
         .and_then(|v| v.parse().ok())
         .unwrap_or(usize::MAX);
     let mut seen = 0;
-    for target in ["import_update", "import_batch", "snapshot"] {
-        let Ok(dir) = std::fs::read_dir(corpus_dir().join(target)) else {
-            eprintln!("same_bytes: no corpus {target}; nothing compared");
-            continue;
-        };
-        let mut files: Vec<PathBuf> = dir.flatten().map(|e| e.path()).collect();
-        files.sort();
-        let (mut loaded, mut refused) = (0, 0);
-        for f in files.into_iter().take(max) {
-            let bytes = std::fs::read(&f).unwrap();
-            for input in [&bytes[..], bytes.get(1..).unwrap_or(&[])] {
-                let (a, b) = (now::load(3, input), old::load(3, input));
-                match (&a, &b) {
-                    (Ok(a), Ok(b)) => {
-                        assert!(
-                            now::out(a) == old::out(b),
-                            "{}: not the same bytes",
-                            f.display()
-                        );
-                        loaded += 1;
-                    }
-                    (Err(x), Err(y)) => {
-                        assert_eq!(x, y, "{}: refused otherwise", f.display());
-                        refused += 1;
-                    }
-                    _ => panic!("{}: one loads and the other does not", f.display()),
+    for what in ["seeds", "corpus"] {
+        for target in TARGETS {
+            let inputs: Vec<(PathBuf, Vec<u8>)> = if what == "seeds" {
+                seeds(target)
+            } else {
+                files_in(&corpus_dir().join(target))
+                    .into_iter()
+                    .map(|f| {
+                        let bytes = std::fs::read(&f).unwrap();
+                        (f, bytes)
+                    })
+                    .collect()
+            };
+            if inputs.is_empty() {
+                eprintln!("same_bytes: no {what} of {target}");
+                continue;
+            }
+            let [mut loaded, mut refused, mut imported, mut not] = [0; 4];
+            for (f, bytes) in inputs.into_iter().take(max) {
+                for (l, i) in compare(&f, target, &bytes) {
+                    *if l { &mut loaded } else { &mut refused } += 1;
+                    *if i { &mut imported } else { &mut not } += 1;
                 }
-                assert_eq!(
-                    now::import(input),
-                    old::import(input),
-                    "{}: import",
-                    f.display()
-                );
+                seen += 1;
             }
-            if target == "import_batch" {
-                let parts = split(&bytes, 8);
-                assert!(
-                    now::import_seq(&parts) == old::import_seq(&parts),
-                    "{}: the parts imported in turn",
-                    f.display()
-                );
-            }
-            seen += 1;
+            eprintln!(
+                "same_bytes: {what} of {target}: as a snapshot {loaded} loaded alike, {refused} \
+                 refused alike; as an update {imported} imported alike, {not} refused alike"
+            );
         }
-        eprintln!("same_bytes: {target}: {loaded} loaded alike, {refused} refused alike");
     }
     eprintln!("same_bytes: {seen} files");
+    assert!(
+        seen > 0,
+        "same_bytes: no seed and no corpus: nothing compared"
+    );
+}
+
+/// What an input does, for `pick_seeds`: for it and for it without its first byte, the load and
+/// the import, each `ok` or its error without the numbers in it (`Truncated { at: 12 }` and
+/// `Truncated { at: 40 }` are one kind), and for `import_batch` which answers its parts had.
+fn kind_of(target: &str, bytes: &[u8]) -> String {
+    let class = |r: Result<(), String>| match r {
+        Ok(()) => "ok".to_string(),
+        Err(e) => e.chars().filter(|c| !c.is_ascii_digit()).collect(),
+    };
+    let mut k = String::new();
+    for input in [bytes, bytes.get(1..).unwrap_or(&[])] {
+        k += &class(now::load(3, input).map(|_| ()));
+        k += "|";
+        k += &class(now::import(input).map(|_| ()));
+        k += "|";
+    }
+    if target == "import_batch" {
+        let answers: std::collections::BTreeSet<String> = now::import_seq(&split(bytes, 8))
+            .0
+            .into_iter()
+            .map(class)
+            .collect();
+        for a in answers {
+            k += &a;
+            k += ",";
+        }
+    }
+    k
+}
+
+/// Picks the seeds of `fuzz_corpora` from the fuzz corpora into `SAME_BYTES_PICK` (a folder; there
+/// `<target>.seeds`, the form `seeds` reads; the repository's are `tests/data/same_bytes/`): for
+/// each target, smallest first, the first
+/// input of every kind (`kind_of`: loaded and refused, each refusal by its error), then more of the
+/// smallest that load or import, while the target's seeds weigh under `SAME_BYTES_PICK_BYTES` (300,000).
+/// Without the variable it does nothing.
+#[test]
+#[ignore = "makes the seeds: SAME_BYTES_PICK=<folder>, with the fuzz corpora there"]
+fn pick_seeds() {
+    let Ok(out) = std::env::var("SAME_BYTES_PICK") else {
+        println!("same_bytes: pick_seeds did nothing: set SAME_BYTES_PICK=<folder>");
+        return;
+    };
+    let budget: usize = std::env::var("SAME_BYTES_PICK_BYTES")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(300_000);
+    for target in TARGETS {
+        let mut files: Vec<(Vec<u8>, PathBuf)> = files_in(&corpus_dir().join(target))
+            .into_iter()
+            .map(|f| (std::fs::read(&f).unwrap(), f))
+            .collect();
+        assert!(!files.is_empty(), "no corpus of {target}");
+        files.sort();
+        let mut kinds = std::collections::BTreeSet::new();
+        let (mut picked, mut more) = (Vec::new(), Vec::new());
+        let mut weight = 0;
+        for (bytes, _) in &files {
+            let k = kind_of(target, bytes);
+            if kinds.insert(k.clone()) {
+                if weight + bytes.len() <= budget {
+                    weight += bytes.len();
+                    picked.push(bytes);
+                }
+            } else if k.split(['|', ',']).any(|c| c == "ok") {
+                more.push(bytes);
+            }
+        }
+        let kinds_kept = picked.len();
+        for bytes in more {
+            if weight + bytes.len() > budget {
+                break;
+            }
+            weight += bytes.len();
+            picked.push(bytes);
+        }
+        let mut packed = Vec::new();
+        for bytes in &picked {
+            packed.extend_from_slice(&u32::try_from(bytes.len()).unwrap().to_le_bytes());
+            packed.extend_from_slice(bytes);
+        }
+        std::fs::create_dir_all(&out).unwrap();
+        std::fs::write(Path::new(&out).join(format!("{target}.seeds")), packed).unwrap();
+        println!(
+            "same_bytes: {target}: {} of {} kinds, {} inputs, {weight} bytes",
+            kinds_kept,
+            kinds.len(),
+            picked.len()
+        );
+    }
 }
 
 /// The snapshots of a long workload, 0.2.0's, read and written again and edited on.

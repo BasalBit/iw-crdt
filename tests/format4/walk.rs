@@ -1,6 +1,8 @@
 //! WALK (R12-C S.5 (c)): F writers each move a paragraph with one of F chained parts; its import
 //! in one batch, one by one and a load, its memory (`WALK_WRITE` / `WALK_READ`, under
-//! `/usr/bin/time -l`), and an enter in that paragraph. Ignored, with the long tests.
+//! `/usr/bin/time -l`), and an enter in that paragraph. Ignored, with the long tests; without
+//! their variables (`WALK_SIZES`, `WALK_WRITE`, `WALK_READ`) each says in one line that it did
+//! nothing, and passes.
 #![allow(
     dead_code,
     unused_assignments,
@@ -141,6 +143,24 @@ fn sync_all(rs: &mut [&mut Doc]) {
         assert_eq!(shown(rs[0]), shown(rs[i]), "diverged");
     }
 }
+
+/// The sizes a cost probe measures, from `WALK_SIZES` (`F,...`); `None`, said in one line, when
+/// it is not set or not a list of sizes: the probe then does nothing (the monthly run of the
+/// ignored tests passes through it).
+fn sizes(probe: &str) -> Option<Vec<usize>> {
+    let Ok(v) = std::env::var("WALK_SIZES") else {
+        println!("walk: {probe} did nothing: set WALK_SIZES=F,... (250,500,1000 was its run)");
+        return None;
+    };
+    match v.split(',').map(|s| s.trim().parse()).collect() {
+        Ok(sizes) => Some(sizes),
+        Err(_) => {
+            println!("walk: {probe} did nothing: WALK_SIZES={v} is not a list of sizes");
+            None
+        }
+    }
+}
+
 fn ms(t: std::time::Instant) -> f64 {
     t.elapsed().as_secs_f64() * 1000.0
 }
@@ -161,11 +181,9 @@ fn holding<'a>(t: &'a [String], part: &str) -> &'a str {
 #[test]
 #[ignore]
 fn cost_followers_walking_a_chain_of_cuts() {
-    let sizes: Vec<usize> = std::env::var("WALK_SIZES")
-        .unwrap_or_else(|_| "250,500,1000".into())
-        .split(',')
-        .map(|s| s.trim().parse().unwrap())
-        .collect();
+    let Some(sizes) = sizes("cost_followers_walking_a_chain_of_cuts") else {
+        return;
+    };
     for f in sizes {
         let mut d = doc(1);
         let mut x = None;
@@ -259,11 +277,9 @@ fn cost_followers_walking_a_chain_of_cuts() {
 #[test]
 #[ignore]
 fn cost_one_move_of_a_paragraph_with_a_chain_of_joined_cuts() {
-    let sizes: Vec<usize> = std::env::var("WALK_SIZES")
-        .unwrap_or_else(|_| "250,500,1000".into())
-        .split(',')
-        .map(|s| s.trim().parse().unwrap())
-        .collect();
+    let Some(sizes) = sizes("cost_one_move_of_a_paragraph_with_a_chain_of_joined_cuts") else {
+        return;
+    };
     for f in sizes {
         let mut d = doc(1);
         let mut hs: Vec<Id> = Vec::new();
@@ -332,14 +348,25 @@ fn cost_one_move_of_a_paragraph_with_a_chain_of_joined_cuts() {
 #[test]
 #[ignore]
 fn memory_followers_walking_a_chain_of_cuts() {
-    let f: usize = std::env::var("WALK_SIZES")
-        .unwrap_or_else(|_| "1000".into())
-        .split(',')
-        .next()
-        .unwrap()
-        .trim()
-        .parse()
-        .unwrap();
+    if std::env::var_os("WALK_WRITE").is_none() && std::env::var_os("WALK_READ").is_none() {
+        println!(
+            "walk: memory_followers_walking_a_chain_of_cuts did nothing: set WALK_WRITE=<dir> to \
+             write the updates, then WALK_READ=<dir> (with WALK_SIZES=F, else 1000)"
+        );
+        return;
+    }
+    let f: usize = match std::env::var("WALK_SIZES") {
+        Ok(v) => match v.split(',').next().map(|x| x.trim().parse()) {
+            Some(Ok(f)) => f,
+            _ => {
+                println!(
+                    "walk: memory_followers_walking_a_chain_of_cuts did nothing: WALK_SIZES={v} is no size"
+                );
+                return;
+            }
+        },
+        Err(_) => 1000,
+    };
     if let Ok(dir) = std::env::var("WALK_WRITE") {
         std::fs::create_dir_all(&dir).unwrap();
         let mut d = doc(1);
@@ -391,7 +418,12 @@ fn memory_followers_walking_a_chain_of_cuts() {
         );
         return;
     }
-    let dir = std::env::var("WALK_READ").expect("WALK_READ or WALK_WRITE");
+    let Ok(dir) = std::env::var("WALK_READ") else {
+        println!(
+            "walk: memory_followers_walking_a_chain_of_cuts did nothing: WALK_WRITE or WALK_READ is no text"
+        );
+        return;
+    };
     if std::env::var_os("WALK_LOAD").is_some() {
         let s = std::fs::read(format!("{dir}/all.snap")).unwrap();
         let t0 = std::time::Instant::now();

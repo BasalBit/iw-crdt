@@ -38,7 +38,16 @@ snapshot of 200,000 edits holds 95.3 MiB where 0.2.0 held 130.0
   it stands. A command over every block of a book and its undo, where each block's register
   holds many writes undone, no longer read every write of every register several times (Inner
   Word's Release A, C3 follow-up E4: a Heading 2 over 10,000 blocks with a home at 0, in its 21st
-  round, 121 ms where it was 134; the undo of a bold there 90 ms where it was 95).
+  round, 121 ms where it was 134; the undo of a bold there 90 ms where it was 95). Reads through
+  `&Doc` on several threads may fill one register's cache at once: the answer is stored before
+  the epoch it holds for, the epoch with Release and loaded with Acquire, so no reader takes an
+  older epoch's answer for this one (they were Relaxed when the cache was added).
+- Tests: `same_bytes::fuzz_corpora` compares a seed set kept in the repository
+  (`tests/data/same_bytes/`, 918 KB, picked from the three fuzz corpora by the ignored
+  `pick_seeds`) besides the corpora when they are there, imports its updates into the fuzz
+  targets' document (it imported them into another, which refused every one at its header) and
+  fails when it compared nothing; the walk probes (`tests/format4/walk.rs`) do nothing and say so
+  without their variables, so the monthly run of the ignored tests passes through them.
 
 ## 0.2.0, 2026-12-12
 

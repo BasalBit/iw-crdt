@@ -95,20 +95,26 @@ impl Default for Reg {
 
 impl Clone for Reg {
     fn clone(&self) -> Reg {
+        // (The epoch first, with Acquire: a `shown` read after it is at least the one stored
+        // before that epoch was, so the pair is never a newer epoch with an older answer. An
+        // older epoch with a newer answer is only a miss.)
+        let shown_at = self.shown_at.load(Ordering::Acquire);
+        let shown = self.shown.load(Ordering::Relaxed);
         Reg {
             writes: self.writes.clone(),
             top: self.top,
-            shown: AtomicU32::new(self.shown.load(Ordering::Relaxed)),
-            shown_at: AtomicU64::new(self.shown_at.load(Ordering::Relaxed)),
+            shown: AtomicU32::new(shown),
+            shown_at: AtomicU64::new(shown_at),
             yields: self.yields.clone(),
         }
     }
 }
 
 impl Reg {
-    /// Forgets the write it was found to show (its writes changed).
-    fn forget_shown(&self) {
-        self.shown_at.store(u64::MAX, Ordering::Relaxed);
+    /// Forgets the write it was found to show (its writes changed). Only with the register
+    /// borrowed mutably: no read can be filling the cache meanwhile.
+    fn forget_shown(&mut self) {
+        *self.shown_at.get_mut() = u64::MAX;
     }
 }
 
@@ -513,7 +519,12 @@ impl Doc {
         // so a read of one without its key cannot leave an answer for one with it.)
         let cached = !matches!(k, Some(RegKey::Place { .. }));
         let epoch = self.count_epoch;
-        if cached && r.shown_at.load(Ordering::Relaxed) == epoch {
+        // (Reads through `&Doc` on several threads can fill one register's cache at once. All
+        // of them read one epoch, `count_epoch` changing only through `&mut Doc`, and so find
+        // the same answer; what must not happen is a reader that sees this epoch and an answer
+        // stored for an older one. So the answer is stored before the epoch, the epoch with
+        // Release and loaded with Acquire, which makes the answer stored before it visible.)
+        if cached && r.shown_at.load(Ordering::Acquire) == epoch {
             let s = r.shown.load(Ordering::Relaxed);
             return (s != NONE).then_some(s);
         }
@@ -524,7 +535,7 @@ impl Doc {
         };
         if cached {
             r.shown.store(found.unwrap_or(NONE), Ordering::Relaxed);
-            r.shown_at.store(epoch, Ordering::Relaxed);
+            r.shown_at.store(epoch, Ordering::Release);
         }
         found
     }
@@ -1074,7 +1085,7 @@ impl Doc {
                 (k, r)
             }));
         for (k, r) in keyed {
-            if r.shown_at.load(Ordering::Relaxed) != self.count_epoch {
+            if r.shown_at.load(Ordering::Acquire) != self.count_epoch {
                 continue;
             }
             let s = r.shown.load(Ordering::Relaxed);
